@@ -27,6 +27,7 @@ const tracker=new Motion.Tracker();
 let clip=demo, cursor=14400, playing=false, looping=false, recording=false, isLive=false;
 let link=null, connecting=false, sensor='missing', busy=false, cancel=false, lastFrame=0;
 let liveFrames=[], take=[], origin, simIndex=0, started=0, liveName='', timer, lastTick=performance.now();
+let wiring='';
 const clips=new Map();
 const duration=frames=>frames.at(-1)?.t||0;
 const time=t=>[Math.floor(t/60000),Math.floor(t/1000)%60].map(n=>String(n).padStart(2,'0')).join(':')+'.'+String(Math.floor(t%1000/10)).padStart(2,'0');
@@ -183,6 +184,7 @@ $('record').onclick=()=>{
 };
 function status(value){
   const changed=sensor!==value;
+  if(changed)wiring='';
   sensor=value;
   if(value!=='ready'&&changed){
     if(recording) finish('IMU 信号中断');
@@ -205,6 +207,7 @@ function sample(raw){
   if(isLive)dirty=true;
 }
 function clearLink(){
+  wiring='';
   if(recording)finish('设备断开');
   link=null;connecting=false;tracker.reset();liveFrames=[];lastFrame=0;sensor='missing';
   if(isLive)view(clip);else controls();
@@ -228,6 +231,24 @@ async function connect(type){
   }
 }
 $('usb').onclick=()=>connect('usb');$('ble').onclick=()=>connect('ble');
+$('busCheck').onclick=async()=>{
+  const dev=link;
+  if(!dev?.info||dev.type!=='usb'||busy||recording||sensor==='ready')return;
+  $('busCheck').disabled=true;
+  try{
+    const d=await dev.ask('DIAG','DIAG ',2500);
+    if(dev!==link||sensor==='ready')return;
+    const low=[];
+    if(d.includes('scl=0'))low.push('SCL (GPIO'+dev.info.scl+')');
+    if(d.includes('sda=0'))low.push('SDA (GPIO'+dev.info.sda+')');
+    wiring=low.length?low.join('、')+' 为低电平，请断电检查线序、供电和共地。':
+      d.includes('probe=261')?'0x23 无应答，请确认 IMU 型号和连接。':
+      d.includes('probe=263')?'I²C 探测超时，请检查供电和上拉。':
+      '采集阶段 '+(d.match(/stage=(\w+)/)?.[1]||'未知')+'，请检查传感器状态。';
+    dirty=true;
+  }catch(e){toast('诊断失败，'+e.message)}
+  finally{$('busCheck').disabled=false}
+};
 $('disconnect').onclick=async()=>{
   const dev=link;
   if(recording)finish();
@@ -296,6 +317,8 @@ function display(){
   scene.draw(frames,idx,mode);
   const warn=$('notice');
   warn.textContent=!isLive?'':sensor==='error'?'IMU 数据异常，请检查 I²C 接线和模块型号':sensor!=='ready'?'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl:!tracker.ready?'请保持静止约 1 秒，正在估计重力与零偏':'';
+  $('busCheck').hidden=!(isLive&&link?.type==='usb'&&sensor!=='ready'&&!busy);
+  if(!$('busCheck').hidden && wiring)warn.textContent=wiring;
   warn.hidden=!warn.textContent;
   $('coords').innerHTML=f?axes(mode==='p'?f.p:Motion.rotate(f.q,[1,0,0]),2,mode==='p'?' m':''):'';
   for(let i=0;i<3;i++)$('r'+i).textContent=f?f.r[i].toFixed(1)+'°':'—';

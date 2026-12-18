@@ -7,7 +7,9 @@ here = Path(__file__).resolve().parent
 with TemporaryDirectory() as folder:
     tmp = Path(folder)
     (tmp/'driver').mkdir()
-    for name in ('driver/i2c_master.h','esp_err.h','esp_timer.h','sdkconfig.h'):
+    (tmp/'freertos').mkdir()
+    for name in ('driver/i2c_master.h','esp_err.h','esp_timer.h','sdkconfig.h','driver/gpio.h',
+                 'freertos/FreeRTOS.h','freertos/task.h'):
         (tmp/name).touch()
     binary = tmp/'sensor_test.exe'
     subprocess.run(['gcc','-std=c11','-I',tmp,'-I',here.parent/'firmware/main',

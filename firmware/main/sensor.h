@@ -16,3 +16,5 @@ bool sensor_poll(uint8_t out[32]);
 const char *sensor_status(void); // "missing", "ready" or "error"
 // Read-only snapshot of probe, version and measurement registers, for USB diagnostics.
 void sensor_diagnostics(char *out, size_t capacity);
+// Release both lines and count pulled-up samples, then reattach the bus.
+esp_err_t sensor_recover(int *sda_high, int *scl_high);

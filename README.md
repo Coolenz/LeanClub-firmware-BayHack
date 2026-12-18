@@ -36,6 +36,8 @@ ESP32-S3 九轴运动采集固件与 MotionLab 离线回放工具。用 I²C 接
 
 通过原生 USB 发送以换行结尾的 `DIAG` 可查看 SDA、SCL 电平、最近一次采集阶段与错误码、地址应答和寄存器原始字节。空闲时两条线应为高。若 `probe=263` 表示总线超时，请先断电检查引脚、供电、共地和上拉。若 `probe=261` 表示没有收到该地址的应答。
 
+从 1.0.3 开始，停止记录后可以通过 USB 发送 `RECOVER`。固件会重置 I²C 控制器，将 SDA 与 SCL 暂时设为上拉输入，每条线测量 16 次，随后恢复 I²C 并继续探测。返回的 `err=0` 只代表控制器重新初始化成功。若某条线的高电平计数为 `0/16`，请先断电拔掉模块，再单独给开发板上电复查。空载恢复高电平时重点检查模块端的线序和供电，空载仍为低电平时检查板上接线及其他外设占用。命令不会修改传感器校准数据。
+
 ## 首次安装
 
 用数据线连接开发板的 [原生 USB Serial/JTAG 口](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html)。先在网页断开 USB 连接并关闭其他串口程序。运行 **首次安装.cmd** 后将直接开始安装。这个步骤会替换原固件、写入分区表并重置 NVS 和蓝牙升级密钥。脚本通过 esptool 自动进入下载模式，写完自动复位。正常情况下无需按 RST。若原固件关闭了原生 USB 或硬件未引出此口，自动下载可能不可用。
@@ -56,4 +58,4 @@ ESP32-S3 九轴运动采集固件与 MotionLab 离线回放工具。用 I²C 接
 - `firmware/main/main.c` 负责原生 USB、命令分帧与采样。BLE 外设见 `link_ble.c`，升级逻辑见 `update.c`。两条链路共用换行分隔的 ASCII 命令。发送 `INFO` 后接收状态和以 `M ` 开头的 Base64 采样行。每帧 38 字节，按小端序存储毫秒时间戳、16 位序号、九个原始 int16、Q14 四元数和百分之一度的欧拉角。角速度显示为 °/s。
 - 在 ESP-IDF v5.5.4 终端进入 `firmware` 后执行 `idf.py build`。项目已指定目标 esp32s3。升级前在 CMakeLists.txt 修改 PROJECT_VER，便于检查版本。返回项目根目录执行 `python tools/package.py`，更新单文件网页、release 和压缩包。安装工具优先读取 `firmware/build`，其次读取 `release`。
 - `web/` 是原始网页。执行 `node --test tests/protocol.test.js` 测试协议和轨迹算法。ESP-IDF Python 执行 `python -B tools/test_device.py` 测试安装器。装有 GCC 的环境中运行 `python tests/test_sensor.py` 和 `python tests/test_update.py` 测试实际 C 代码，后者可使用发布包内的固件。装有 Chrome 和 Playwright 的 Python 环境运行 `python tests/viewer.py` 测试交互。
-- 已在 ESP32-S3 上验证通过原生 USB 从 1.0.1 的 ota_0 升级到 1.0.2 的 ota_1，自动重启后可读回新版本。BLE OTA 和异常回滚的测试覆盖来自离线模拟。
+- 已在 ESP32-S3 上验证通过原生 USB 从 1.0.1 的 ota_0 升级到 1.0.2 的 ota_1，再升级到 1.0.3 的 ota_0。两次自动重启后均可读回新版本。BLE OTA 和异常回滚的测试覆盖来自离线模拟。

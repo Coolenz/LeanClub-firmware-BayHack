@@ -100,11 +100,15 @@ class ClientTest(unittest.TestCase):
 class InstallTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(redirect_stdout(io.StringIO()))
+        self.ports = self.enterContext(patch("serial.tools.list_ports.comports", return_value=[]))
+        self.serial = self.enterContext(patch("serial.Serial"))
+        self.enterContext(patch.object(device.time, "sleep"))
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(device, "BACKUPS", root))
         self.enterContext(patch.object(device, "find_bundle", return_value=(
             {}, {device.APP_OFFSET: (Path("motionlab.bin"), sample_image())})))
-        self.esp = self.enterContext(patch.object(esptool, "detect_chip")).return_value
+        self.detect = self.enterContext(patch.object(esptool, "detect_chip"))
+        self.esp = self.detect.return_value
         self.esp.CHIP_NAME = "ESP32-S3"
         self.esp.IS_STUB = True
         self.esp.secure_download_mode = False
@@ -114,6 +118,62 @@ class InstallTest(unittest.TestCase):
         self.esp.read_flash.return_value = b"0" * (4 * 1024 * 1024)
         self.size = self.enterContext(patch.object(esptool, "detect_flash_size", return_value="4MB"))
         self.flash = self.enterContext(patch.object(esptool, "write_flash"))
+
+    def native_board(self):
+        self.ports.return_value = [SimpleNamespace(device="COM-FAKE", vid=0x303A,
+            pid=0x1001, serial_number="00:01:02:03:04:05")]
+        self.rom = Mock(CHIP_NAME="ESP32-S3", IS_STUB=False, secure_download_mode=False)
+        self.rom.read_mac.return_value = self.esp.read_mac.return_value
+        self.detect.side_effect = [self.esp, self.rom]
+
+    def test_native_boot_info(self):
+        self.native_board()
+        link = self.serial.return_value.__enter__.return_value
+        link.readline.return_value = b"INFO MotionLab 1.0.2 ready 5 4 ota_0 1 0\n"
+        link.write.side_effect = len
+        device.install("COM-FAKE")
+        self.assertFalse(link.dtr or link.rts)
+        link.write.assert_called_with(b"STOP\n")
+        self.detect.assert_called_once_with(port="COM-FAKE", connect_mode="default_reset")
+        self.esp.hard_reset.assert_called_once()
+        self.rom.watchdog_reset.assert_not_called()
+
+    def test_usb_recovery_after_download_mode(self):
+        self.native_board()
+        self.rom.watchdog_reset.side_effect = OSError("temporary disconnect")
+        with patch.object(device, "wait_info", side_effect=[None, "INFO MotionLab 1.0.2"]) as info:
+            device.install("COM-FAKE")
+        self.assertEqual(info.call_count, 2)
+        self.detect.assert_called_with(port="COM-FAKE", connect_mode="no_reset", connect_attempts=2)
+        self.rom.write_reg.assert_called_once_with(self.rom.RTC_CNTL_OPTION1_REG, 0,
+                                                   self.rom.RTC_CNTL_FORCE_DOWNLOAD_BOOT_MASK)
+        self.rom.watchdog_reset.assert_called_once()
+        self.rom._port.close.assert_called_once()
+        self.flash.assert_called_once()
+
+    def test_wrong_rom_mac(self):
+        self.native_board()
+        self.rom.read_mac.return_value = b"123456"
+        with patch.object(device, "wait_info", return_value=None), self.assertRaises(OSError):
+            device.install("COM-FAKE")
+        self.rom.write_reg.assert_not_called()
+        self.rom.watchdog_reset.assert_not_called()
+        self.rom._port.close.assert_called_once()
+
+    def test_recovery_requires_info(self):
+        self.native_board()
+        self.rom.watchdog_reset.side_effect = esptool.FatalError("lost ack")
+        with patch.object(device, "wait_info", return_value=None), self.assertRaisesRegex(OSError, "INFO"):
+            device.install("COM-FAKE")
+        self.flash.assert_called_once()
+
+    def test_mismatched_usb_identity(self):
+        self.native_board()
+        self.ports.return_value[0].serial_number = "00:01:02:03:04:FF"
+        device.install("COM-FAKE")
+        self.serial.assert_not_called()
+        self.detect.assert_called_once()
+        self.rom.watchdog_reset.assert_not_called()
 
     def test_default_install_skips_backup(self):
         device.install("COM-FAKE")

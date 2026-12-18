@@ -18,6 +18,7 @@ MOCK_USB = """
       if(line==='INFO')push('INFO MotionLab 1.0.1 missing 5 4 ota_0 1 0');
       if(line==='KEY')push('KEY '+'cd'.repeat(32));
       if(line==='STOP')push('OK');
+      if(line==='DIAG')push('DIAG sda=1 scl=0 stage=probe reg=00 err=263 probe=263');
       if(line.startsWith('BEGIN ')){window.bytes=0;push('ACK 0')}
       if(line.startsWith('DATA ')){
         const [,start,block]=line.split(' ');
@@ -92,6 +93,8 @@ def check(page):
     wait("isLive && !$('notice').hidden && $('notice').textContent.includes('GPIO5')")
     notice = page.inner_text('#notice')
     assert 'SDA 接 GPIO5' in notice and 'SCL 接 GPIO4' in notice, notice
+    click('busCheck')
+    wait("document.getElementById('notice').textContent.includes('SCL (GPIO4)')")
     assert page.is_disabled('#record') and page.inner_text('#r0')=='—'
     click('update')
     click('getKey')

@@ -126,12 +126,77 @@ def backup(esp, size):
     print(f"\n原固件已备份并校验，保存在 {path}")
 
 
+def native_mac(port):
+    """Only a known ESP USB Serial/JTAG port whose serial is a MAC qualifies."""
+    from serial.tools.list_ports import comports
+
+    for item in comports():
+        if item.device.casefold() == port.casefold() and native(item) and item.serial_number:
+            with suppress(ValueError):
+                mac = bytes.fromhex(item.serial_number.replace(":", "").replace("-", ""))
+                if len(mac) == 6:
+                    return mac
+    return None
+
+
+def wait_info(port, mac, timeout):
+    import serial
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(0.3)
+        if native_mac(port) != mac:
+            continue
+        try:
+            with serial.Serial(port=None, baudrate=115200, timeout=0.15, write_timeout=1) as link:
+                link.dtr = link.rts = False
+                link.port = port
+                link.open()
+                link.reset_input_buffer()
+                info = exchange(link, "\nINFO", "INFO", timeout=1)
+                link.write(b"STOP\n")
+                return info
+        except (OSError, ValueError):
+            # USB may still be re-enumerating or printing boot messages.
+            continue
+    return None
+
+
+def verify_native_start(port, mac):
+    import esptool
+
+    info = wait_info(port, mac, 4)
+    if info:
+        return info
+    if native_mac(port) != mac:
+        raise OSError("固件已写入，但原 USB 设备未重新连接，无法确认启动。")
+    # Some S3 boards stay in DOWNLOAD after a USB hard reset. Probe without
+    # resetting the CPU. Never flash twice or touch a different board.
+    rom = esptool.detect_chip(port=port, connect_mode="no_reset", connect_attempts=2)
+    try:
+        if (rom.CHIP_NAME != "ESP32-S3" or rom.IS_STUB or rom.secure_download_mode
+                or bytes(rom.read_mac()) != mac):
+            raise OSError("未识别到原 ESP32-S3 的下载 ROM，已停止自动复位。")
+        rom.write_reg(rom.RTC_CNTL_OPTION1_REG, 0, rom.RTC_CNTL_FORCE_DOWNLOAD_BOOT_MASK)
+        # The watchdog can drop USB before the final register ACK. Only an
+        # application INFO response after enumeration confirms success.
+        with suppress(OSError, esptool.FatalError):
+            rom.watchdog_reset()
+    finally:
+        rom._port.close()
+    info = wait_info(port, mac, 10)
+    if not info:
+        raise OSError("固件已写入，自动复位后未收到 MotionLab INFO。")
+    return info
+
+
 def install(port, *, make_backup=False):
     import esptool
 
     if not esptool.__version__.startswith("4."):
         raise ValueError("首次安装需使用 ESP-IDF 5.5 的 esptool 4.x 环境。")
     settings, segments = find_bundle()
+    mac = native_mac(port)
     print(f"首次安装将替换 {port} 上的固件。镜像位于 {segments[APP_OFFSET][0]}")
     print("安装会清空 NVS 设置并重置蓝牙升级密钥。常规升级请使用 usb-ota。")
     print("写入前会备份并校验整片 Flash。" if make_backup else "本次直接安装，不备份原固件。")
@@ -143,6 +208,8 @@ def install(port, *, make_backup=False):
         if (esp.secure_download_mode or esp.get_secure_boot_enabled() or
                 esp.get_flash_encryption_enabled()):
             raise ValueError("设备已启用安全下载、安全启动或 Flash 加密，已停止安装。")
+        if mac and bytes(esp.read_mac()) != mac:
+            mac = None
         if not esp.IS_STUB:
             esp = esp.run_stub()
         detected = esptool.detect_flash_size(esp)
@@ -173,9 +240,11 @@ def install(port, *, make_backup=False):
         raise
     else:
         esp.hard_reset()
-        print("首次安装完成，已自动复位。后续请使用网页或 usb-ota 升级。")
     finally:
         esp._port.close()
+    if mac:
+        print(verify_native_start(port, mac))
+    print("首次安装完成，已自动复位。后续请使用网页或 usb-ota 升级。")
 
 
 def exchange(link, command, expected, timeout=8):

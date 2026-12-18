@@ -19,7 +19,18 @@ static int64_t now;
 static int calls,probes,exists,fail_reg;
 static uint8_t map[64];
 #define esp_timer_get_time() now
-#define i2c_del_master_bus(bus) ((void)(bus))
+#define i2c_del_master_bus(bus) (assert(bus==map), ESP_OK)
+#define i2c_master_bus_reset(bus) (assert(bus==map), ESP_OK)
+#define i2c_master_bus_rm_device(imu) (assert(imu==map), ESP_OK)
+typedef struct { uint64_t pin_bit_mask; int mode,pull_up_en,pull_down_en,intr_type; } gpio_config_t;
+enum { GPIO_MODE_INPUT=1, GPIO_PULLUP_ENABLE=1, GPIO_PULLDOWN_DISABLE=0, GPIO_INTR_DISABLE=0 };
+#define pdMS_TO_TICKS(t) (t)
+#define vTaskDelay(t) (now+=(t)*1000)
+static int gpio_config(const gpio_config_t *pins) {
+    assert(pins->pin_bit_mask==48 && pins->mode==GPIO_MODE_INPUT && pins->pull_up_en==1);
+    return ESP_OK;
+}
+static int gpio_get_level(int pin) { return pin==CONFIG_MOTION_SDA; }
 static int i2c_new_master_bus(const i2c_master_bus_config_t *cfg, void **bus) {
     assert(cfg->sda_io_num==5 && cfg->scl_io_num==4);
     *bus=map;
@@ -76,5 +87,8 @@ int main(void) {
     char diag[175];
     sensor_diagnostics(diag,sizeof(diag));
     assert(strstr(diag,"stage=ready") && strstr(diag,"probe=0") && strstr(diag,"26:"));
+    int sda_high, scl_high;
+    assert(sensor_recover(&sda_high,&scl_high)==0);
+    assert(sda_high==16 && scl_high==0 && sensor_poll(out));
     puts("PASS   I2C missing, 1 Hz probe, recovery, 5 registers, axes, quaternion, wrapped angles, I/O failure, NaN");
 }

@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "driver/i2c_master.h"
+#include "driver/gpio.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_timer.h"
 #include "sdkconfig.h"
 
@@ -52,7 +55,44 @@ esp_err_t sensor_init(void)
         return err;
     }
     state = MISSING;
+    retry_us = 0;
     return ESP_OK;
+}
+
+esp_err_t sensor_recover(int *sda_high, int *scl_high)
+{
+    // No concurrent I2C users. A held-low wire may prevent a controller reset,
+    // so still detach it and check the passive line state afterwards.
+    if (bus) {
+        (void)i2c_master_bus_reset(bus);
+        if (imu) {
+            esp_err_t e = i2c_master_bus_rm_device(imu);
+            if (e != ESP_OK) return e;
+            imu = NULL;
+        }
+        state = ERROR_STATE;
+        stage = "detach";
+        esp_err_t e = i2c_del_master_bus(bus);
+        if (e != ESP_OK) return e;
+        bus = NULL;
+    }
+    const gpio_config_t released = {
+        .pin_bit_mask = (1ULL << CONFIG_MOTION_SDA) | (1ULL << CONFIG_MOTION_SCL),
+        .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE,
+    };
+    esp_err_t pins = gpio_config(&released);
+    if (pins == ESP_OK) {
+        *sda_high = *scl_high = 0;
+        for (int i=0; i<16; ++i) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+            *sda_high += gpio_get_level(CONFIG_MOTION_SDA);
+            *scl_high += gpio_get_level(CONFIG_MOTION_SCL);
+        }
+    }
+    stage = "init";
+    last_error = sensor_init();
+    return last_error == ESP_OK ? pins : last_error;
 }
 
 static bool read_reg(uint8_t reg, void *dst, size_t len)

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f3f6fa">
-  <title>MotionLab · 九轴运动工作台</title>
+  <title>LeanClub-firmware(BayHack) · MotionLab 九轴运动工作台</title>
   <link rel="stylesheet" href="style.css">
   <link rel="icon" href="mark.svg">
 </head>
@@ -33,6 +33,7 @@
         <canvas id="path" aria-label="可拖动旋转的三维轨迹"></canvas>
         <div class="coordinates" id="coords"></div>
         <aside id="notice" hidden></aside>
+        <button id="busCheck" hidden>检查 I²C 线路</button>
         <div class="tools">
           <button id="in" title="放大" aria-label="放大"><i data-icon="plus"></i></button>
           <button id="out" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button>

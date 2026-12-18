@@ -61,6 +61,11 @@ static void command(bool ble, char *line)
                  CONFIG_MOTION_SCL, esp_ota_get_running_partition()->label, ble_ok,
                  ble ? link_ble_payload() : 0U);
         inputs[ble].streaming = true;
+    } else if (!ble && !strcmp(line, "RECOVER") && !update_busy()) {
+        int sda_high = -1, scl_high = -1;
+        esp_err_t err = sensor_recover(&sda_high, &scl_high);
+        snprintf(response, sizeof(response), "RECOVER err=%d sda_high=%d/16 scl_high=%d/16",
+                 (int)err, sda_high, scl_high);
     } else if (!ble && !strcmp(line, "DIAG") && !update_busy()) {
         int n = snprintf(response, sizeof(response), "DIAG sda=%d scl=%d ",
                          gpio_get_level(CONFIG_MOTION_SDA), gpio_get_level(CONFIG_MOTION_SCL));
