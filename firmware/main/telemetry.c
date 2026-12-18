@@ -73,7 +73,7 @@ uint16_t motion_rate(rate_health_t state)
 static void window(motion_clock_t *c, rate_health_t state)
 {
     c->stats.health = state;
-    c->count = c->same = 0;
+    c->count = c->same = c->invalid = 0;
     c->window_start = 0;
 }
 
@@ -98,25 +98,28 @@ void motion_observe(motion_clock_t *c, motion_sample_t *s, bool success,
         c->stats.last_cost_us = cost_us;
         if (cost_us > c->stats.peak_cost_us) c->stats.peak_cost_us = cost_us;
     }
+    bool repeated = false;
     if (!success) {
         if (attempted) ++c->stats.fail;
         else ++c->stats.idle;
-        c->prev_us = 0;
-        window(c, state == RATE_BASE ? RATE_BASE : RATE_FALLBACK);
-        return;
+    } else {
+        ++c->stats.ok;
+        repeated = c->prev_us && !skipped && !memcmp(c->prev, s->axes, sizeof(c->prev));
+        if (repeated) ++c->stats.repeat;
+        memcpy(c->prev, s->axes, sizeof(c->prev));
     }
-    ++c->stats.ok;
-    bool repeated = c->prev_us && !skipped && !memcmp(c->prev, s->axes, sizeof(c->prev));
-    if (repeated) ++c->stats.repeat;
-    memcpy(c->prev, s->axes, sizeof(c->prev));
+    bool adjacent = c->prev_us != 0;
     uint64_t dt = s->us - c->prev_us;
-    c->prev_us = s->us;
+    c->prev_us = success ? s->us : 0;
 
     // Stay at 50 Hz after a failed trial until explicit RECOVER or reboot.
     if (state == RATE_FALLBACK) return;
     unsigned period = 1000000 / s->hz;
-    if (skipped || cost_us > 9000 ||
-        (c->count && (dt < period * 3 / 4 || dt > period * 5 / 4))) {
+    // Keep the cadence on an isolated rejection. Count its slot for the
+    // timing window, but never publish data or compare across that gap.
+    if ((!success && (!attempted || state == RATE_BASE || ++c->invalid > 3)) ||
+        skipped || cost_us > 9000 ||
+        (c->count && adjacent && (dt < period * 3 / 4 || dt > period * 5 / 4))) {
         window(c, state == RATE_BASE ? RATE_BASE : RATE_FALLBACK);
         return;
     }
@@ -129,7 +132,7 @@ void motion_observe(motion_clock_t *c, motion_sample_t *s, bool success,
         uint64_t span = s->us - c->window_start;
         uint64_t expected = (c->count - 1) * 10000ULL;
         bool stable = span >= expected * 98 / 100 && span <= expected * 102 / 100;
-        bool fresh = c->same * 20U <= (unsigned)(c->count - 1);
+        bool fresh = c->same * 20U <= (unsigned)(c->count - c->invalid - 1);
         window(c, stable && fresh ? RATE_PASS : RATE_FALLBACK);
     }
 }

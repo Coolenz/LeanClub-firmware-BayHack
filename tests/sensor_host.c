@@ -113,6 +113,10 @@ int main(void) {
     memcpy(prev,out,32);
     map[4]=1;
     exists=0;
+    for(int i=0;i<2;i++) {
+        assert(!sensor_poll(out) && sensor_attempted() && !strcmp(sensor_status(),"ready"));
+        now+=10000;
+    }
     assert(!sensor_poll(out) && sensor_attempted() && !memcmp(prev,out,32));
     assert(!strcmp(sensor_status(),"error") && !strcmp(sensor_mode(),"wait"));
     now+=1000000;
@@ -139,12 +143,16 @@ int main(void) {
     now+=6000000;
     memset(map+22,0,16);
     assert(!sensor_poll(out) && sensor_attempted());
-    now+=1000000;
+    assert(!strcmp(sensor_status(),"ready"));
+    now+=10000;
     memcpy(map+22,q,16);
+    assert(sensor_poll(out) && sensor_attempted());
+    now+=10000;
     float invalid=NAN;
     memcpy(map+38,&invalid,4);
     assert(!sensor_poll(out) && sensor_attempted());
-    now+=1000000;
+    assert(!strcmp(sensor_status(),"ready"));
+    now+=10000;
     memcpy(map+38,rpy,12);
     assert(sensor_poll(out) && out[0]==1 && writes==3);
     before=calls;
@@ -160,6 +168,12 @@ int main(void) {
     for(int i=0;i<600;i++,now+=10000) assert(sensor_poll(out) && sensor_attempted());
     assert(writes==4 && !strcmp(sensor_mode(),"sent"));
     bus_timeout=1;
+    assert(!sensor_poll(out) && !strcmp(sensor_status(),"ready"));
+    bus_timeout=0;
+    now+=10000;
+    assert(sensor_poll(out) && writes==4);
+    bus_timeout=1;
+    for(int i=0;i<2;i++) assert(!sensor_poll(out) && !strcmp(sensor_status(),"ready"));
     assert(!sensor_poll(out) && sensor_attempted() && !strcmp(sensor_mode(),"wait"));
     now+=1000000;
     assert(!sensor_poll(out) && sensor_attempted() && !strcmp(sensor_status(),"error"));

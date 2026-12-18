@@ -23,6 +23,7 @@ static i2c_master_dev_handle_t imu;
 static enum { ERROR_STATE, MISSING, READY } state = ERROR_STATE;
 static enum { MODE_WAIT, MODE_SETTLING, MODE_SENT, MODE_FAILED } mode = MODE_WAIT;
 static bool attempted;
+static unsigned io_failures;
 static int64_t retry_us;
 static int64_t next_write_us;
 static const char *stage = "init";
@@ -73,6 +74,7 @@ esp_err_t sensor_init(void)
     }
     state = MISSING;
     mode = MODE_WAIT;
+    io_failures = 0;
     retry_us = 0;
     return ESP_OK;
 }
@@ -247,18 +249,26 @@ bool sensor_poll(uint8_t out[32])
             return false;
         }
         mode = MODE_SENT;
+        io_failures = 0;
     }
     attempted = true;
     uint8_t sample[32];
     if (!read_sample(sample)) {
+        // A bad attitude is a lost frame, not a disconnected bus. Only
+        // repeated transport failures warrant re-probing and reconfiguration.
+        if (last_error == ESP_OK) io_failures = 0;
+        else ++io_failures;
+        if (io_failures < 3) {
+            state = READY;
+            return false;
+        }
         state = ERROR_STATE;
-        // A bus fault may mean reconnection. Invalid orientation alone does
-        // not imply a new device and should never cause a write loop.
-        if (last_error != ESP_OK) mode = MODE_WAIT;
+        mode = MODE_WAIT;
         retry_us = esp_timer_get_time() + RETRY_US;
         return false;
     }
     memcpy(out, sample, sizeof(sample));
+    io_failures = 0;
     stage = "ready";
     state = READY;
     return true;

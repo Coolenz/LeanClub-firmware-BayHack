@@ -72,17 +72,16 @@ const Motion = (() => {
     }
   }
 
-  // Short-burst displacement only. Learn gravity + constant bias from an initial
-  // still interval. Never integrate through a lost packet burst or across a reset.
+  // Start on frame one. Estimate gravity in the background when stationary.
   class Tracker {
     constructor(){this.reset()}
     reset(){
-      this.bias=v3(); this.p=v3(); this.v=v3(); this.n=0; this.still=0;
+      this.bias=v3(); this.p=v3(); this.v=v3(); this.still=0;
       this.ready=false; this.prev=null; this.time=0;
     }
     push(f){
       const diff=this.prev?elapsed(f,this.prev):0;
-      if(this.prev && (diff<=0 || diff>120000)) return;
+      if(this.prev && diff<=0) return;
       // A missing slot at the 50/100 Hz transition can look like a normal
       // 20 ms interval. Never integrate through a known sequence gap.
       const interrupted=this.prev&&(gap(f,this.prev,diff)||
@@ -93,17 +92,19 @@ const Motion = (() => {
       const a=rotate(f.q,f.a);
       const still=norm(f.g)<3 && Math.abs(norm(a)-1)<.035;
       if(!this.ready){
-        if(!still||interrupted){this.n=0; this.bias=v3()}
-        if(still){
-          if(!this.n) this.stillStart=this.time;
-          this.n++;
-          this.bias=this.bias.map((x,i)=>x+(a[i]-x)/this.n);
-          this.ready=this.time-this.stillStart>=780;
-        }
+        this.bias=still?a.slice():[0,0,1];
+        this.ready=true;
       } else if(interrupted){
-        this.v=v3(); this.still=0;
+        // Hold position across the gap. Keep momentum for an isolated loss.
+        if(diff>100) this.v=v3();
+        this.still=0;
       } else {
-        const dt=diff/1000, linear=a.map((x,i)=>x-this.bias[i]);
+        const dt=diff/1000;
+        if(still&&this.still>=180){
+          const gain=1-Math.exp(-dt/2);
+          this.bias=this.bias.map((b,i)=>b+gain*(a[i]-b));
+        }
+        const linear=a.map((x,i)=>x-this.bias[i]);
         this.still=(still && norm(linear)<.035)?this.still+diff:0;
         for(let i=0;i<3;i++){
           const old=this.v[i], dv=(Math.abs(linear[i])>.015?linear[i]:0)*9.80665*dt;

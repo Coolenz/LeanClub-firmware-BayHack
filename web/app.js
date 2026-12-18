@@ -200,11 +200,8 @@ function status(value){
   const changed=sensor!==value;
   if(changed)wiring='';
   sensor=value;
-  if(value!=='ready'&&changed){
-    if(recording) finish('IMU 信号中断');
-    tracker.reset();liveFrames=[];
-  }
-  if(changed) controls();
+  // Status messages describe the IMU, not the lifetime of the transport.
+  if(changed){controls();dirty=true}
 }
 function rejected(reason){
   session.reject(reason);
@@ -217,10 +214,6 @@ function sample(raw){
     dirty=true;return;
   }
   lastFrame=performance.now();
-  if(tracker.prev&&Motion.elapsed(raw,tracker.prev)>120000){
-    if(recording) finish('设备时间中断');
-    tracker.reset();liveFrames=[];
-  }
   const was=tracker.ready,f=tracker.push(raw);
   if(!f)return;
   status('ready');
@@ -367,7 +360,7 @@ function display(){
   showQuality(f);
   scene.draw(frames,idx,mode);
   const warn=$('notice');
-  warn.textContent=!isLive?'':sensor==='error'?'IMU 数据异常，请检查 I²C 接线和模块型号':sensor!=='ready'?'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl:!tracker.ready?'请保持静止约 1 秒，正在估计重力与零偏':'';
+  warn.textContent=!isLive?'':sensor==='error'?'IMU 数据异常，请检查 I²C 接线和模块型号':sensor!=='ready'?'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl:'';
   $('busCheck').hidden=!(isLive&&link?.type==='usb'&&sensor!=='ready'&&!busy);
   if(!$('busCheck').hidden && wiring)warn.textContent=wiring;
   warn.hidden=!warn.textContent;

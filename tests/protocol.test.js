@@ -63,7 +63,7 @@ test('V2 preserves fractional times, microseconds and sequence across tracking, 
   for(let i=0;i<80;i++){
     const us=4321000000123+i*10001;
     frames.push(tracker.push({t:us/1000,us,seq:i,hz:100,a:[0,0,1],g:[0,0,0],m:[1,0,0],q:[1,0,0,0],r:[0,0,0]}));
-    assert.equal(tracker.ready,i>=78);
+    assert.equal(tracker.ready,true);
   }
   assert.equal(frames[1].t,10.001);
   const data=JSON.parse(JSON.stringify({format:'MotionLab-1',frames}));
@@ -87,6 +87,19 @@ test('a missing slot at the rate transition interrupts integration even at 20 ms
   assert.deepEqual(tracker.v,[0,0,0]);
 });
 
+test('a moving start and a dropped sample preserve position and momentum', () => {
+  const tracker=new Motion.Tracker();
+  const frame={a:[.5,0,1],g:[0,0,20],q:[1,0,0,0]};
+  const push=i=>tracker.push({...frame, t:i*20,seq:i});
+  push(0);
+  assert.ok(tracker.ready);
+  const before=push(1), velocity=tracker.v.slice();
+  assert.ok(before.p[0]>0);
+  assert.deepEqual(push(3).p,before.p);
+  assert.deepEqual(tracker.v,velocity);
+  assert.ok(push(4).p[0]>before.p[0]);
+});
+
 test('decode signed axes, quaternion, degrees and invalid data', () => {
   const b = packet();
   const f = Motion.decode(b.toString('base64'));
@@ -100,7 +113,7 @@ test('decode signed axes, quaternion, degrees and invalid data', () => {
   }
 });
 
-test('Tracker calibrates only while still, rotates to world axes and stops integrating on gaps', () => {
+test('Tracker starts immediately, rotates to world axes and stops integrating on gaps', () => {
   const tracker = new Motion.Tracker();
   let ms = 0xfffffe00;
   const q = [Math.SQRT1_2,0,0,Math.SQRT1_2];
@@ -112,7 +125,7 @@ test('Tracker calibrates only while still, rotates to world axes and stops integ
   for(let i=0;i<20;i++) push();
   push(undefined,[0,0,10]);
   for(let i=0;i<39;i++) push();
-  assert.equal(tracker.ready,false);
+  assert.equal(tracker.ready,true);
   const still = push();
   assert.equal(still.t,61*20); // includes uint32 rollover
   assert.deepEqual(still.p,[0,0,0]);

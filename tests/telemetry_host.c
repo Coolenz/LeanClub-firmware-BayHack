@@ -125,12 +125,26 @@ static void rate_control(void)
     samples(&c, &s, 100, 20000, 0);
     assert(c.stats.health == RATE_TRIAL);
 
-    // Each isolated fault must reject the trial, even if the rest is sound.
+    // A rejected packet takes exactly one slot, without dropping the rate.
+    samples(&c, &s, 100, 10000, 0);
+    s.us+=10000;
+    motion_observe(&c,&s,false,true,0,6200);
+    uint32_t lost=s.seq;
+    samples(&c,&s,1,10000,0);
+    assert(s.seq==lost+1 && s.hz==100 && c.stats.fail==1);
+    samples(&c,&s,198,10000,0);
+    assert(c.stats.health==RATE_PASS);
+    // Persistent faults or scheduling problems still trigger fallback.
     enum { IO_ERROR, SKIP, COST, EARLY, LATE, DRIFT, STALE };
     for (unsigned fault = IO_ERROR; fault <= STALE; ++fault) {
         c = trial;
         s = start;
-        if (fault == DRIFT) {
+        if (fault == IO_ERROR) {
+            for(int i=0;i<4;i++){
+                s.us+=10000;
+                motion_observe(&c,&s,false,true,0,6200);
+            }
+        } else if (fault == DRIFT) {
             samples(&c, &s, 300, 10201, 0); // Valid individual deltas, bad mean.
         } else if (fault == STALE) {
             samples(&c, &s, 300, 10000, 299);

@@ -82,7 +82,7 @@ def capture(port, seconds, wait, folder):
     stamp = datetime.now().astimezone()
     path = folder / stamp.strftime('%Y%m%d-%H%M%S-%f')
     end_wait = time.monotonic() + wait
-    info, first, last, out = None, None, None, None
+    info, first, out = None, None, None
     n = device_us = 0
     rejected = dict(crc=0, malformed=0, duplicates=0, outOfOrder=0)
     telemetry = []
@@ -106,7 +106,7 @@ def capture(port, seconds, wait, folder):
                     if info and last_status in ('missing', 'error'):
                         message += '\n' + bus_diagnosis(s, sda, scl)
                     raise RuntimeError(message.rstrip())
-                if first is not None and (now-first > seconds+3 or now-last > 3):
+                if first is not None and (now-first > seconds+3):
                     reason = 'timeout'
                     print('数据中断或超时，保存已有实测帧。')
                     break
@@ -185,11 +185,7 @@ def capture(port, seconds, wait, folder):
                     if step >= modulus//2 or backwards or dt == 0:
                         rejected['outOfOrder'] += 1
                         continue
-                    if dt > 120_000_000:
-                        reason = 'timestampGap'
-                        break
                     device_us += dt
-                last = time.monotonic()
                 prev, prev_seq = ts, seq
                 out.write(row+b'\n')
                 n += 1

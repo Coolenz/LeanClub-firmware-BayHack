@@ -34,7 +34,7 @@ typedef struct {
     motion_stats_t stats;
     uint32_t seq;
     uint64_t window_start, prev_us;
-    uint16_t count, same;
+    uint16_t count, same, invalid;
     uint8_t prev[12];
 } motion_clock_t;
 

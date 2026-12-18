@@ -160,9 +160,9 @@ dialog progress{display:block;margin-top:16px;width:100%;accent-color:var(--blue
   <section id="library" hidden><p>记录保存在当前浏览器。导出 JSON 后，可在其他电脑回放。</p><div id="entries"></div></section>
   <section id="exporter" hidden><p>JSON 可重新导入回放，CSV 用于表格和数据分析。</p><div class="row"><button id="jsonOut" class="primary">导出 JSON</button><button id="csvOut">导出 CSV</button></div></section>
   <section id="explain" hidden>
-    <h3>位移轨迹</h3><p>开始实时采集后先静置约 1 秒。页面用四元数把加速度转到世界坐标系，估计并扣除重力与偏置，再积分得到短时相对位移。静止时速度归零，适合短动作对比，不能作为精准定位。演示曲线使用已知模拟位置。</p>
+    <h3>位移轨迹</h3><p>首帧即可开始记录，无需静置。页面用四元数把加速度转到世界坐标系，扣除重力后积分得到短时相对位移。丢帧时保留轨迹，有效数据恢复后继续。静止时速度归零，适合短动作对比，不能作为精准定位。演示曲线使用已知模拟位置。</p>
     <h3>朝向轨迹</h3><p>显示传感器局部 X 轴在单位球面上的指向变化，直接来自四元数。转动而不平移时，建议选择此视图。</p>
-    <h3>接入 ESP32-S3</h3><p>固件 1.1.1 默认 SCL 接 GPIO16，SDA 接 GPIO17，GND 共地。接线前先断电。使用 USB 原生串口或蓝牙 MotionLab-S3 连接，在「固件升级」中可核对设备实际引脚。收到数据后点击开始记录，结束后自动存入记录列表。</p>
+    <h3>接入 ESP32-S3</h3><p>固件 1.1.2 默认 SCL 接 GPIO16，SDA 接 GPIO17，GND 共地。接线前先断电。使用 USB 原生串口或蓝牙 MotionLab-S3 连接，在「固件升级」中可核对设备实际引脚。收到数据后点击开始记录，结束后自动存入记录列表。</p>
   </section>
   <section id="firmware" hidden>
     <p id="deviceInfo"></p>
@@ -255,17 +255,16 @@ const Motion = (() => {
     }
   }
 
-  // Short-burst displacement only. Learn gravity + constant bias from an initial
-  // still interval. Never integrate through a lost packet burst or across a reset.
+  // Start on frame one. Estimate gravity in the background when stationary.
   class Tracker {
     constructor(){this.reset()}
     reset(){
-      this.bias=v3(); this.p=v3(); this.v=v3(); this.n=0; this.still=0;
+      this.bias=v3(); this.p=v3(); this.v=v3(); this.still=0;
       this.ready=false; this.prev=null; this.time=0;
     }
     push(f){
       const diff=this.prev?elapsed(f,this.prev):0;
-      if(this.prev && (diff<=0 || diff>120000)) return;
+      if(this.prev && diff<=0) return;
       // A missing slot at the 50/100 Hz transition can look like a normal
       // 20 ms interval. Never integrate through a known sequence gap.
       const interrupted=this.prev&&(gap(f,this.prev,diff)||
@@ -276,17 +275,19 @@ const Motion = (() => {
       const a=rotate(f.q,f.a);
       const still=norm(f.g)<3 && Math.abs(norm(a)-1)<.035;
       if(!this.ready){
-        if(!still||interrupted){this.n=0; this.bias=v3()}
-        if(still){
-          if(!this.n) this.stillStart=this.time;
-          this.n++;
-          this.bias=this.bias.map((x,i)=>x+(a[i]-x)/this.n);
-          this.ready=this.time-this.stillStart>=780;
-        }
+        this.bias=still?a.slice():[0,0,1];
+        this.ready=true;
       } else if(interrupted){
-        this.v=v3(); this.still=0;
+        // Hold position across the gap. Keep momentum for an isolated loss.
+        if(diff>100) this.v=v3();
+        this.still=0;
       } else {
-        const dt=diff/1000, linear=a.map((x,i)=>x-this.bias[i]);
+        const dt=diff/1000;
+        if(still&&this.still>=180){
+          const gain=1-Math.exp(-dt/2);
+          this.bias=this.bias.map((b,i)=>b+gain*(a[i]-b));
+        }
+        const linear=a.map((x,i)=>x-this.bias[i]);
         this.still=(still && norm(linear)<.035)?this.still+diff:0;
         for(let i=0;i<3;i++){
           const old=this.v[i], dv=(Math.abs(linear[i])>.015?linear[i]:0)*9.80665*dt;
@@ -918,11 +919,8 @@ function status(value){
   const changed=sensor!==value;
   if(changed)wiring='';
   sensor=value;
-  if(value!=='ready'&&changed){
-    if(recording) finish('IMU 信号中断');
-    tracker.reset();liveFrames=[];
-  }
-  if(changed) controls();
+  // Status messages describe the IMU, not the lifetime of the transport.
+  if(changed){controls();dirty=true}
 }
 function rejected(reason){
   session.reject(reason);
@@ -935,10 +933,6 @@ function sample(raw){
     dirty=true;return;
   }
   lastFrame=performance.now();
-  if(tracker.prev&&Motion.elapsed(raw,tracker.prev)>120000){
-    if(recording) finish('设备时间中断');
-    tracker.reset();liveFrames=[];
-  }
   const was=tracker.ready,f=tracker.push(raw);
   if(!f)return;
   status('ready');
@@ -1085,7 +1079,7 @@ function display(){
   showQuality(f);
   scene.draw(frames,idx,mode);
   const warn=$('notice');
-  warn.textContent=!isLive?'':sensor==='error'?'IMU 数据异常，请检查 I²C 接线和模块型号':sensor!=='ready'?'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl:!tracker.ready?'请保持静止约 1 秒，正在估计重力与零偏':'';
+  warn.textContent=!isLive?'':sensor==='error'?'IMU 数据异常，请检查 I²C 接线和模块型号':sensor!=='ready'?'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl:'';
   $('busCheck').hidden=!(isLive&&link?.type==='usb'&&sensor!=='ready'&&!busy);
   if(!$('busCheck').hidden && wiring)warn.textContent=wiring;
   warn.hidden=!warn.textContent;
