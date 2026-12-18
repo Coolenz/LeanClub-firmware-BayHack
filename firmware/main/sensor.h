@@ -5,7 +5,8 @@
 #include <stddef.h>
 #include "esp_err.h"
 
-// Call from one task. ESP_OK means the bus is configured, even without an IMU.
+// Serialize all calls with sensor_poll. ESP_OK means the bus is configured,
+// even without an IMU.
 esp_err_t sensor_init(void);
 
 // Writes one complete little-endian sample on success, leaving out intact on failure.
@@ -13,8 +14,13 @@ esp_err_t sensor_init(void);
 // 18..25: quaternion WXYZ, int16 in units of 1/16384
 // 26..31: roll / pitch / yaw, int16 in hundredths of a degree
 bool sensor_poll(uint8_t out[32]);
+// True for a delivered sample or a failed I/O / validation attempt during the
+// last poll. Startup, settling and retry delays do not count as lost samples.
+bool sensor_attempted(void);
 const char *sensor_status(void); // "missing", "ready" or "error"
-// Read-only snapshot of probe, version and measurement registers, for USB diagnostics.
+// "wait", "sent" or "failed". "sent" is not a readback of the fusion mode.
+const char *sensor_mode(void);
+// Use the most recent register bytes when ready. Otherwise diagnose the bus directly.
 void sensor_diagnostics(char *out, size_t capacity);
 // Release both lines and count pulled-up samples, then reattach the bus.
 esp_err_t sensor_recover(int *sda_high, int *scl_high);

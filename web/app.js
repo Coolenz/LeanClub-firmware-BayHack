@@ -27,6 +27,7 @@ const tracker=new Motion.Tracker();
 let clip=demo, cursor=14400, playing=false, looping=false, recording=false, isLive=false;
 let link=null, connecting=false, sensor='missing', busy=false, cancel=false, lastFrame=0;
 let liveFrames=[], take=[], origin, simIndex=0, started=0, liveName='', timer, lastTick=performance.now();
+let session, takeCheck;
 let wiring='';
 const clips=new Map();
 const duration=frames=>frames.at(-1)?.t||0;
@@ -147,6 +148,16 @@ $('json').onchange=async e=>{
     if(file.size>50*1024*1024)throw Error('记录超过 50 MB');
     const data=JSON.parse(await file.text());
     const item={id:Date.now(),name:file.name.replace(/\.json$/i,'').slice(0,55),simulated:data.simulated===true,frames:Motion.validate(data)};
+    if(!item.simulated&&data.quality){
+      const counters=new Motion.Integrity().stats;
+      for(const k in counters){
+        const value=data.quality.link?.[k];
+        if(!Number.isSafeInteger(value)||value<0) throw Error('采集统计无效');
+        counters[k]=value;
+      }
+      if(counters.frames!==item.frames.length) throw Error('采集帧数不符');
+      item.quality={link:counters,device:DeviceLink.telemetry(data.quality.device)??null};
+    }
     if(recording)return;
     keep(item);view(item);cursor=duration(item.frames);toast('已导入 '+item.frames.length+' 帧');
   }catch(err){toast('导入失败，'+err.message)}
@@ -162,7 +173,8 @@ $('jsonOut').onclick=()=>save('json');$('csvOut').onclick=()=>save('csv');
 
 function capture(f){
   if(!take.length) origin=f;
-  take.push({...f,t:f.t-origin.t,p:f.p.map((v,i)=>v-origin.p[i])});
+  const t=f.us===undefined?f.t-origin.t:(f.us-origin.us)/1000;
+  take.push({...f,t,p:f.p.map((v,i)=>v-origin.p[i])});
   dirty=true;
   if(take.length>=90000) finish('已达到 90,000 帧记录上限');
 }
@@ -171,6 +183,7 @@ function finish(message=''){
   recording=false;
   if(take.length){
     const item={id:Date.now(),name:liveName,simulated:!link,frames:take};
+    if(link) item.quality={link:{...takeCheck.stats},device:link.stats??null};
     keep(item);view(item);cursor=duration(take);
     toast((message?message+'，':'')+'已保存 '+take.length+' 帧，点击播放可回看');
   }else {controls();toast('未收到数据，未生成记录')}
@@ -178,6 +191,7 @@ function finish(message=''){
 $('record').onclick=()=>{
   if(recording)return finish();
   recording=true;playing=false;isLive=false;take=[];started=performance.now();simIndex=0;
+  takeCheck=new Motion.Integrity();
   liveName=(link?'实测':'模拟')+' · '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
   if(!link)toast('正在记录 16 秒模拟动作，可随时停止');
   controls();
@@ -192,9 +206,18 @@ function status(value){
   }
   if(changed) controls();
 }
+function rejected(reason){
+  session.reject(reason);
+  if(recording) takeCheck.reject(reason);
+  dirty=true;
+}
 function sample(raw){
+  if(!session.push(raw)){
+    if(recording) takeCheck.stats[raw.seq===session.prev.seq?'duplicates':'outOfOrder']++;
+    dirty=true;return;
+  }
   lastFrame=performance.now();
-  if(tracker.last!==null&&((raw.t-tracker.last)>>>0)>120000){
+  if(tracker.prev&&Motion.elapsed(raw,tracker.prev)>120000){
     if(recording) finish('设备时间中断');
     tracker.reset();liveFrames=[];
   }
@@ -202,8 +225,9 @@ function sample(raw){
   if(!f)return;
   status('ready');
   if(tracker.ready!==was)controls();
-  liveFrames.push(f);if(liveFrames.length>1500)liveFrames.shift();
-  if(recording)capture(f);
+  liveFrames.push(f);
+  while(liveFrames.length>3000||f.t-liveFrames[0].t>30000)liveFrames.shift();
+  if(recording){takeCheck.push(raw);capture(f)}
   if(isLive)dirty=true;
 }
 function clearLink(){
@@ -215,15 +239,17 @@ function clearLink(){
 }
 async function connect(type){
   connecting=true;controls();
+  session=new Motion.Integrity();
   const dev=new DeviceLink(sample,status,()=>{
     if(dev!==link)return;
     clearLink();if(!busy)toast('设备连接已断开');
-  });
+  },rejected,()=>dirty=true);
   link=dev;
   try{
     const info=await dev.open(type);
     if(link!==dev)return;
-    sensor=info.status;connecting=false;goLive();
+    if(!lastFrame) sensor=info.status;
+    connecting=false;goLive();
   }catch(err){
     await dev.close();
     if(link===dev)clearLink();
@@ -308,12 +334,37 @@ $('startOTA').onclick=async()=>{
 };
 window.addEventListener('beforeunload',e=>{if(busy||recording){e.preventDefault();e.returnValue=''}});
 
+function showQuality(frame){
+  const live=isLive||recording;
+  const s=live?(link&&(recording?takeCheck:session).stats):clip.quality?.link;
+  $('quality').hidden=!s;
+  if(!s)return;
+  const d=live?link.stats:clip.quality.device;
+  const v2=live?link.protocol===2:frame?.us!==undefined;
+  // Health is reported for the rate in the most recent device snapshot.
+  // The graph header independently measures frame rate at the playback cursor.
+  const hz=d?.hz??frame?.hz;
+  const health={base:'基准采集',trial:'验证中',pass:'验证通过',fallback:'已回退'};
+  const mode={wait:'待发送',sent:'已发送',failed:'发送失败'};
+  const state=!v2?'旧版毫秒协议':(hz?hz+' Hz · ':'')+(d?health[d.health]+' · 六轴命令'+mode[d.mode]:'等待设备统计');
+  const scope=recording?'本次录制':isLive?'本次连接':'录制结束';
+  $('qualityTitle').textContent=scope+' · '+state+' · 缺序 '+s.missing+(v2?' · CRC 拒收 '+s.crc:'');
+  $('qualityLink').textContent='接收端　有效 '+s.frames+' 帧 · 重复 '+s.duplicates+' · 乱序 '+s.outOfOrder+
+    ' · 格式错误 '+s.malformed+' · 时间缺口 '+s.gaps+' 次';
+  $('qualityDevice').hidden=!d;
+  if(d) $('qualityDevice').textContent='设备开机累计　采集 '+d.ok+' · 失败 '+d.fail+' · 跳过 '+d.skip+
+    (d.idle==null?'':' · 等待 '+d.idle)+' · 缓冲溢出 '+d.overflow+' · USB 丢弃 '+d.usb+
+    ' · 蓝牙丢弃 '+d.ble+' · 重复读数 '+d.repeat+
+    (d.cost_us==null||d.peak_us==null?'':' · 最近 / 最长读取 '+d.cost_us+' / '+d.peak_us+' μs');
+}
+
 function display(){
   const frames=recording?take:isLive?liveFrames:clip.frames;
   const total=duration(frames),cur=recording||isLive?total:cursor;
   let lo=0,hi=frames.length;
   while(lo<hi){const mid=(lo+hi)>>>1;if(frames[mid].t<=cur)lo=mid+1;else hi=mid}
   const idx=lo-1,f=frames[idx],mode=$('mode').value;
+  showQuality(f);
   scene.draw(frames,idx,mode);
   const warn=$('notice');
   warn.textContent=!isLive?'':sensor==='error'?'IMU 数据异常，请检查 I²C 接线和模块型号':sensor!=='ready'?'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl:!tracker.ready?'请保持静止约 1 秒，正在估计重力与零偏':'';
@@ -326,7 +377,7 @@ function display(){
     $(k).innerHTML=axes(f?f[k]:[null,null,null],k==='a'?2:1);
     graph($('plot'+k),frames,k,idx);
   }
-  const n=frames.length-1,j=Math.max(0,n-50),dt=frames[n]?.t-frames[j]?.t;
+  const n=idx,j=Math.max(0,n-(f?.hz||50)),dt=frames[n]?.t-frames[j]?.t;
   $('rate').textContent=dt?Math.round(1000*(n-j)/dt)+' Hz':'— Hz';
   $('count').textContent=frames.length.toLocaleString()+' 帧';
   $('seek').max=total||1;$('seek').value=cur;

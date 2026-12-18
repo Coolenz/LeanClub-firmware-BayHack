@@ -54,6 +54,8 @@ h1,h2{font-size:18px;font-weight:650;letter-spacing:-.4px}.scene{position:relati
 .time{color:#77869c;font:14px 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}.time strong{color:#182942;font-weight:600}.time span:first-of-type{margin:0 2px;color:#a0aec1}
 #speed{height:34px;padding:0 8px;width:76px;color:#35475e;font-size:13px}
 footer{font-size:12px;color:#6f8098;margin-top:13px;line-height:1.6;padding:0 4px}#count{white-space:nowrap}
+#quality{padding:9px 0;border-bottom:1px solid var(--line);font-size:13px;line-height:1.8;color:var(--muted)}
+#quality summary{cursor:pointer;font-weight:600;color:#344d6a}#quality p:last-child{font-size:12px}
 dialog{width:min(450px,94vw);border:0;padding:22px 25px 26px;border-radius:16px;color:#24344a;box-shadow:0 20px 80px #10244326}
 dialog::backdrop{background:#172f5744;backdrop-filter:blur(3px)}dialog p,dialog h3{margin:14px 0;line-height:1.75}dialog h3{font-size:14px}dialog p{font-size:13px;color:var(--muted)}
 dialog label{font-weight:600;font-size:13px;display:block;margin:14px 0}dialog input{display:block;width:100%;padding:9px;border:1px solid #dde3ec;border-radius:8px;margin-top:8px;font-weight:400}

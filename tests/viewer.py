@@ -1,21 +1,26 @@
 """Playwright smoke test in an isolated Chromium profile. No real serial port is opened."""
 from pathlib import Path
+import base64
+import binascii
 import json
+import struct
 import tempfile
 
 from playwright.sync_api import sync_playwright
 
 MOCK_USB = """
-() => {
+(modern=false) => {
   const enc=new TextEncoder();
   let out;
   const push=v=>out.enqueue(enc.encode(v+'\\n'));
+  window.pushLines=lines=>push(lines.join('\\n'));
   const port={
     open:async()=>{}, close:async()=>{},
     readable:new ReadableStream({start(c){out=c}}),
     writable:new WritableStream({write(value){
       const line=new TextDecoder().decode(value).trim();
-      if(line==='INFO')push('INFO MotionLab 1.0.1 missing 5 4 ota_0 1 0');
+      if(line==='INFO')push('INFO MotionLab 1.0.1 missing 5 4 ota_0 1 0'+(modern?' V2':''));
+      if(line==='STREAM 2')push('OK 2');
       if(line==='KEY')push('KEY '+'cd'.repeat(32));
       if(line==='STOP')push('OK');
       if(line==='DIAG')push('DIAG sda=1 scl=0 stage=probe reg=00 err=263 probe=263');
@@ -44,6 +49,12 @@ MOCK_USB = """
   Object.defineProperty(navigator,'serial',{configurable:true,value:{requestPort:async()=>port}});
 }
 """
+
+def sample(seq, corrupt=False):
+    packet=struct.pack('<QIH16h',4321000000123+seq*10001,seq,100,
+                       0,0,2048,0,0,0,0,0,0,16384,0,0,0,0,0,0)
+    crc=binascii.crc_hqx(packet,0xffff) ^ int(corrupt)
+    return 'M2 '+base64.b64encode(packet+struct.pack('<H',crc)).decode()
 
 def check(page):
     errors = []
@@ -113,9 +124,33 @@ def check(page):
     wait("isLive && tracker.ready && liveFrames.length===45")
     click('disconnect')
     wait("link===null")
-    page.evaluate(MOCK_USB)  # Serial.open() provides fresh streams on reconnection.
+    page.evaluate(MOCK_USB, True)  # Serial.open() provides fresh streams on reconnection.
     click('usb')
     wait("isLive && link.info")
+    page.evaluate("pushLines", ['T hz=100 mode=sent health=pass ok=100 fail=1 skip=2 overflow=3 usb=4 ble=5 repeat=6',
+                               *[sample(i) for i in range(90)]])
+    wait("tracker.ready && !$('record').disabled && $('qualityTitle').textContent.includes('六轴命令已发送')")
+    assert page.inner_text('#rate') == '100 Hz'
+    click('record')
+    page.evaluate("pushLines", [sample(90),sample(91),sample(91),sample(90),sample(92,True),sample(93)])
+    wait("take.length===3 && $('qualityTitle').textContent.includes('CRC 拒收 1')")
+    click('record')
+    wait("!recording && clip.frames.length===3")
+    click('qualityTitle')
+    assert '时间缺口 1 次' in page.inner_text('#qualityLink')
+    assert '设备开机累计' in page.inner_text('#qualityDevice')
+    with tempfile.TemporaryDirectory() as td:
+        click('save')
+        with page.expect_download() as event:
+            click('jsonOut')
+        dst=Path(td)/'microseconds.json'
+        event.value.save_as(dst)
+        data=json.loads(dst.read_text())
+        assert data['quality']['link']==dict(frames=3,crc=1,malformed=0,gaps=1,missing=1,duplicates=1,outOfOrder=1)
+        assert data['quality']['device']['repeat']==6
+        assert data['frames'][2]['t']==30.003 and data['frames'][2]['us']==4321000000123+93*10001
+        page.set_input_files('#json',str(dst))
+        wait("clip.name==='microseconds' && clip.frames[2].seq===93 && clip.quality.link.crc===1")
     click('update')
     image=source.parent/'release/motionlab.bin'
     page.set_input_files('#bin',str(image))
@@ -127,7 +162,7 @@ def check(page):
         page.wait_for_timeout(85)
         assert page.evaluate("document.body.scrollWidth<=innerWidth"),w
     assert not errors, errors
-    print('OK: playback, controls, recording, JSON, CSV, persistence, mock USB, missing IMU, recovery, USB OTA, 6 widths')
+    print('OK: playback, controls, recording, JSON, CSV, persistence, V1/V2 mock USB, integrity, missing IMU, recovery, USB OTA, 6 widths')
 
 with sync_playwright() as pw:
     browser=pw.chromium.launch(channel='chrome')

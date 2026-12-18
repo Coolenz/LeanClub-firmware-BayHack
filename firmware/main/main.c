@@ -4,9 +4,9 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "driver/usb_serial_jtag.h"
-#include "driver/gpio.h"
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
@@ -15,16 +15,19 @@
 #include "nvs_flash.h"
 #include "link_ble.h"
 #include "update.h"
-#include "sensor.h"
+#include "acquisition.h"
 
 typedef struct {
     char text[1100];
     size_t n;
     bool overflow;
-    bool streaming;
+    uint8_t streaming;
+    int64_t next_status;
 } input_t;
 static input_t inputs[2];
 static StreamBufferHandle_t rx;
+static SemaphoreHandle_t ble_lock;
+static atomic_bool quiet;
 static atomic_bool lost;
 static bool ble_ok;
 static bool usb_present;
@@ -42,39 +45,61 @@ void app_ble_disconnected(void)
 
 // Each response is queued as a complete line. Never wait for a disconnected
 // USB host when serving the wireless session.
-static void send_line(bool ble, const char *s, bool important)
+static bool send_line(bool ble, const char *s, bool important)
 {
-    char buf[200];
-    int len = snprintf(buf, sizeof(buf), "%s\n", s);
-    if (len <= 0 || (size_t)len >= sizeof(buf)) return;
-    if (ble) link_ble_send(buf, len);
-    else usb_serial_jtag_write_bytes(buf, len, important ? pdMS_TO_TICKS(180) : 0);
+    // A failed fragmented notification may have already sent a prefix.
+    // Restore the delimiter before the next frame or command response.
+    static bool resync[2];
+    char buf[256];
+    int len = snprintf(buf, sizeof(buf), "%s%s\n", resync[ble] ? "\n" : "", s);
+    if (len <= 0 || (size_t)len >= sizeof(buf)) return false;
+    bool ok = ble ? link_ble_send(buf, len)
+                  : usb_serial_jtag_write_bytes(buf, len, important ? pdMS_TO_TICKS(180) : 0) == len;
+    resync[ble] = !ok;
+    return ok;
+}
+
+static void subscribe(bool ble, uint8_t version)
+{
+    inputs[ble].streaming = version;
+    inputs[ble].next_status = 0;
+    acquisition_subscribe(ble, version);
+}
+
+static void sync_update(void)
+{
+    bool busy = update_busy();
+    if (busy == atomic_load(&quiet)) return;
+    if (busy) atomic_store(&quiet, true);
+    acquisition_pause(busy);
+    if (!busy) atomic_store(&quiet, false);
 }
 
 static void command(bool ble, char *line)
 {
-    char response[192] = {0};
+    char response[240] = {0};
     bool restart = false;
     if (!strcmp(line, "INFO")) {
-        snprintf(response, sizeof(response), "INFO MotionLab %s %s %d %d %s %d %u",
-                 esp_app_get_description()->version, sensor_status(), CONFIG_MOTION_SDA,
+        snprintf(response, sizeof(response), "INFO MotionLab %s %s %d %d %s %d %u V2",
+                 esp_app_get_description()->version, acquisition_status(), CONFIG_MOTION_SDA,
                  CONFIG_MOTION_SCL, esp_ota_get_running_partition()->label, ble_ok,
                  ble ? link_ble_payload() : 0U);
-        inputs[ble].streaming = true;
+        subscribe(ble, MOTION_V1);
+    } else if (!strcmp(line, "STREAM 2") && !update_busy()) {
+        subscribe(ble, MOTION_V2);
+        strcpy(response, "OK 2");
+    } else if (!strcmp(line, "STATS") && !update_busy()) {
+        acquisition_stats(response, sizeof(response));
     } else if (!ble && !strcmp(line, "RECOVER") && !update_busy()) {
-        int sda_high = -1, scl_high = -1;
-        esp_err_t err = sensor_recover(&sda_high, &scl_high);
-        snprintf(response, sizeof(response), "RECOVER err=%d sda_high=%d/16 scl_high=%d/16",
-                 (int)err, sda_high, scl_high);
+        acquisition_recover(response, sizeof(response));
     } else if (!ble && !strcmp(line, "DIAG") && !update_busy()) {
-        int n = snprintf(response, sizeof(response), "DIAG sda=%d scl=%d ",
-                         gpio_get_level(CONFIG_MOTION_SDA), gpio_get_level(CONFIG_MOTION_SCL));
-        sensor_diagnostics(response + n, sizeof(response) - n);
+        acquisition_diagnostics(response, sizeof(response));
     } else if (!strcmp(line, "STOP")) {
-        inputs[ble].streaming = false;
+        subscribe(ble, 0);
         strcpy(response, "OK");
     } else {
         restart = update_command(ble, line, response, sizeof(response));
+        if (!restart) sync_update();
     }
     if (*response) send_line(ble, response, true);
     if (restart) {
@@ -105,25 +130,44 @@ static void receive(bool ble, const uint8_t *data, size_t len)
     }
 }
 
-static void broadcast(const char *line)
+static bool transmit(bool ble)
 {
-    if (inputs[0].streaming && usb_present) send_line(false, line, false);
-    if (inputs[1].streaming && link_ble_ready()) send_line(true, line, false);
+    input_t *in = &inputs[ble];
+    if (!in->streaming || atomic_load(&quiet)) return false;
+    if (ble ? atomic_load(&lost) || !link_ble_ready() : !usb_present) return false;
+    int64_t now = esp_timer_get_time();
+    char line[240];
+    if (now >= in->next_status) {
+        snprintf(line, sizeof(line), "S %s", acquisition_status());
+        send_line(ble, line, false);
+        if (in->streaming == MOTION_V2) {
+            acquisition_stats(line, sizeof(line));
+            send_line(ble, line, false);
+        }
+        in->next_status = now + 1000000;
+    }
+
+    motion_sample_t sample;
+    uint8_t version = acquisition_next(ble, &sample);
+    if (!version) return false;
+    uint8_t data[48];
+    size_t len = motion_pack(&sample, version, data);
+    strcpy(line, version == MOTION_V2 ? "M2 " : "M ");
+    size_t prefix = strlen(line);
+    size_t n;
+    if (mbedtls_base64_encode((unsigned char *)line + prefix, sizeof(line) - prefix, &n, data, len)
+        || !send_line(ble, line, false)) acquisition_send_failed(ble);
+    return true;
 }
 
-static void sample(uint32_t ms)
+static void ble_sender(void *arg)
 {
-    static uint16_t seq;
-    uint8_t data[38];
-    if (!sensor_poll(data + 6)) return;
-    memcpy(data, &ms, 4);
-    memcpy(data + 4, &seq, 2);
-    seq++;
-    char line[64] = "M ";
-    size_t n;
-    if (!mbedtls_base64_encode((unsigned char *)line + 2, sizeof(line) - 2, &n, data, sizeof(data))) {
-        line[n + 2] = 0;
-        broadcast(line);
+    for (;;) {
+        // A command reply and a fragmented notification must never interleave.
+        xSemaphoreTake(ble_lock, portMAX_DELAY);
+        bool sent = transmit(true);
+        xSemaphoreGive(ble_lock);
+        if (!sent) ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
     }
 }
 
@@ -137,19 +181,24 @@ void app_main(void)
     bool nvs_ok = nvs_flash_init() == ESP_OK;
     ble_ok = nvs_ok && link_ble_start() == ESP_OK;
     bool key_ok = update_init() == ESP_OK;
-    bool bus_ok = sensor_init() == ESP_OK;
+    ble_lock = xSemaphoreCreateMutex();
+    ESP_ERROR_CHECK(ble_lock ? ESP_OK : ESP_ERR_NO_MEM);
+    TaskHandle_t sender;
+    ESP_ERROR_CHECK(xTaskCreate(ble_sender, "ble_tx", 4096, NULL, 3, &sender) == pdPASS
+                    ? ESP_OK : ESP_ERR_NO_MEM);
+    esp_err_t bus_err = acquisition_start(sender);
     esp_ota_img_states_t state;
     if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
         state == ESP_OTA_IMG_PENDING_VERIFY) {
         // Missing IMU is a supported development state. Test the bus driver,
         // storage and link initialization, not the presence of the sensor.
-        if (!bus_ok || !key_ok || !ble_ok) {
+        if (bus_err != ESP_OK || !key_ok || !ble_ok) {
             esp_ota_mark_app_invalid_rollback_and_reboot();
         } else {
             ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
         }
     }
-    int64_t next_sample = 0, next_status = 0;
+    ESP_ERROR_CHECK(bus_err);
     int64_t last_usb_us = -1000000;
     uint8_t chunk[1152];
     for (;;) {
@@ -160,31 +209,29 @@ void app_main(void)
         bool connected = tick_us - last_usb_us < 400000;
         if (usb_present && !connected) {
             update_usb_lost();
+            subscribe(false, 0);
             inputs[0] = (input_t){0};
         }
         usb_present = connected;
         int n = usb_serial_jtag_read_bytes(chunk, sizeof(chunk), pdMS_TO_TICKS(1));
         if (n > 0) receive(false, chunk, n);
         if (atomic_load(&lost)) {
+            xSemaphoreTake(ble_lock, portMAX_DELAY);
             update_ble_lost();
+            subscribe(true, 0);
             inputs[1] = (input_t){0};
             xStreamBufferReset(rx);
             atomic_store(&lost, false);
+            xSemaphoreGive(ble_lock);
         }
         size_t len = xStreamBufferReceive(rx, chunk, sizeof(chunk), 0);
-        if (len && !atomic_load(&lost)) receive(true, chunk, len);
-        update_tick();
-        int64_t now = esp_timer_get_time();
-        if (!update_busy() && now >= next_sample) {
-            if (!next_sample || now - next_sample > 20000) next_sample = now;
-            next_sample += 20000;
-            sample((uint32_t)(now / 1000));
-            if (now >= next_status) {
-                char line[32];
-                snprintf(line, sizeof(line), "S %s", sensor_status());
-                broadcast(line);
-                next_status = now + 1000000;
-            }
+        if (len && !atomic_load(&lost)) {
+            xSemaphoreTake(ble_lock, portMAX_DELAY);
+            if (!atomic_load(&lost)) receive(true, chunk, len);
+            xSemaphoreGive(ble_lock);
         }
+        update_tick();
+        sync_update();
+        transmit(false);
     }
 }

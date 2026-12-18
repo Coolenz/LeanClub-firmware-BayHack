@@ -10,7 +10,7 @@ esp_err_t link_ble_start(void);
 unsigned link_ble_payload(void);
 bool link_ble_ready(void);  // The peer has enabled TX notifications.
 
-// Single sender, from the application task only. True means queued to NimBLE,
+// Serialize all callers with the BLE TX mutex. True means queued to NimBLE,
 // not acknowledged by the client. A failed call may have sent a partial line.
 bool link_ble_send(const char *data, size_t len);
 

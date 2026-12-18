@@ -53,6 +53,12 @@
     </section>
   </section>
   <section class="panel player">
+    <details id="quality" hidden>
+      <summary id="qualityTitle"></summary>
+      <p id="qualityLink"></p>
+      <p id="qualityDevice" hidden></p>
+      <p>相邻时间戳间隔超过采样周期的 1.5 倍计为一次时间缺口。缺序可包含设备漏采和链路丢帧，各项统计可能重叠。</p>
+    </details>
     <div class="row commands">
       <button id="record"><span class="recordDot"></span><span id="recordText">开始记录</span></button>
       <button id="live" class="plain" hidden><i data-icon="signal"></i>回到实时</button>
@@ -70,7 +76,7 @@
         <button id="play" class="icon primary" aria-label="播放" title="播放"><i data-icon="play"></i></button>
         <button id="loop" class="icon plain" aria-label="循环播放" title="循环播放" aria-pressed="false"><i data-icon="loop"></i></button>
       </div>
-      <div class="scrub"><input type="range" min="0" max="16000" value="12500" step="1" id="seek" aria-label="回放位置"><div id="ticks"></div></div>
+      <div class="scrub"><input type="range" min="0" max="16000" value="12500" step="0.001" id="seek" aria-label="回放位置"><div id="ticks"></div></div>
       <div class="time"><strong id="current"></strong><span> / </span><span id="duration"></span></div>
       <select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
     </div>

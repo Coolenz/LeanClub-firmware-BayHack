@@ -12,6 +12,7 @@ with TemporaryDirectory() as folder:
                  'freertos/FreeRTOS.h','freertos/task.h'):
         (tmp/name).touch()
     binary = tmp/'sensor_test.exe'
-    subprocess.run(['gcc','-std=c11','-I',tmp,'-I',here.parent/'firmware/main',
+    subprocess.run(['gcc','-std=c11','-Wall','-Wextra','-Werror',
+                    '-I',tmp,'-I',here.parent/'firmware/main',
                     here/'sensor_host.c','-o',binary,'-lm'],check=True)
     subprocess.run([binary],check=True)

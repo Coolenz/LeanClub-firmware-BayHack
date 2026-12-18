@@ -1,6 +1,6 @@
 class DeviceLink {
-  constructor(onFrame,onStatus,onLost) {
-    Object.assign(this,{onFrame,onStatus,onLost,partial:'',mtu:20,encoder:new TextEncoder(),decoder:new TextDecoder()});
+  constructor(onFrame,onStatus,onLost,onReject,onStats) {
+    Object.assign(this,{onFrame,onStatus,onLost,onReject,onStats,partial:'',mtu:20,encoder:new TextEncoder(),decoder:new TextDecoder()});
   }
   async open(type){
     this.type=type;
@@ -24,9 +24,10 @@ class DeviceLink {
     }
     await this.write('\n');
     const info=await this.ask('INFO','INFO MotionLab ',4500);
-    const [,,version,status,sda,scl,slot,ble,mtu]=info.split(' ');
-    this.info={version,status,sda,scl,slot,ble:ble==='1'};
+    const [,,version,status,sda,scl,slot,ble,mtu,cap]=info.split(' ');
     this.mtu=Math.min(244,Math.max(20,Number(mtu)||20));
+    if(cap==='V2') await this.ask('STREAM 2','OK 2');
+    this.info={version,status,sda,scl,slot,ble:ble==='1'};
     return this.info;
   }
   async readLoop(){
@@ -58,18 +59,48 @@ class DeviceLink {
     try {await this.port?.close()} catch{}
     if(this.device?.gatt.connected) this.device.gatt.disconnect();
   }
+  static telemetry(data){
+    if(!['wait','sent','failed'].includes(data?.mode)||!['base','trial','pass','fallback'].includes(data.health)) return;
+    const result={mode:data.mode,health:data.health};
+    for(const key of ['hz','ok','fail','skip','overflow','usb','ble','repeat']){
+      const n=Number(data[key]);
+      if(!/^\d+$/.test(data[key])||!Number.isSafeInteger(n)) return;
+      result[key]=n;
+    }
+    for(const key of ['idle','cost_us','peak_us']){
+      const n=Number(data[key]);
+      if(/^\d+$/.test(data[key])&&Number.isSafeInteger(n)) result[key]=n;
+    }
+    if([50,100].includes(result.hz)) return result;
+  }
   feed(value){
     this.partial+=this.decoder.decode(value,{stream:true});
     const lines=this.partial.split('\n');
     this.partial=lines.pop().slice(-300);
     for(let line of lines){
       line=line.trim();
-      if(line.startsWith('M ')){
-        const frame=Motion.decode(line.slice(2));
+      if(line.startsWith('M ')||line.startsWith('M2 ')){
+        const v2=line.startsWith('M2 ');
+        if(this.protocol!==(v2?2:1)) continue;
+        const payload=line.slice(v2?3:2);
+        if(payload.length!==(v2?64:52)){this.onReject?.('malformed');continue}
+        const frame=Motion.decode(payload,this.onReject);
         if(frame) this.onFrame(frame);
+      }else if(line.startsWith('T ')&&this.protocol===2){
+        const stats=DeviceLink.telemetry(Object.fromEntries(line.slice(2).split(' ').map(part=>part.split('='))));
+        if(stats){this.stats=stats;this.onStats?.(stats)}
       }else if(/^S (ready|missing|error)$/.test(line)) this.onStatus(line.slice(2));
       else if(this.wait && line.startsWith('ERR ')) this.wait.fail(Error('设备返回 '+line));
-      else if(this.wait && line.startsWith(this.wait.prefix)) this.wait.ok(line);
+      else if(this.wait && line.startsWith(this.wait.prefix)){
+        // Commit the negotiated format before processing the next line, even
+        // when INFO, OK and samples share a USB read or BLE notification.
+        if(this.wait.prefix==='INFO MotionLab '&&line.split(' ')[9]!=='V2') this.protocol=1;
+        if(this.wait.prefix==='OK 2'){
+          if(line!=='OK 2') continue;
+          this.protocol=2;
+        }
+        this.wait.ok(line);
+      }
     }
   }
   async write(text){

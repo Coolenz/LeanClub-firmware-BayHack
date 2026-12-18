@@ -20,6 +20,73 @@ function packet() {
   return b;
 }
 
+// struct.pack('<QIH16h', ...) followed by Python's binascii.crc_hqx(data, 0xffff).
+const v2 = 'e4qrD+4DAAD9////ZAD/fwGAAAgAAAGA/38u+/9/AYAAIADgACAA4NjcHAxPRk2t';
+const corrupt = 'A'+v2.slice(1);
+test('V2 decodes 64-bit microseconds and 32-bit sequence, rejects single-bit errors', () => {
+  const f = Motion.decode(v2);
+  assert.deepEqual(f,{...Motion.decode(packet().toString('base64')),
+    us:4321000000123,t:4321000000.123,seq:0xfffffffd,hz:100});
+  const errors=[];
+  for(let i=0;i<384;i++){
+    const bytes=Buffer.from(v2,'base64');
+    bytes[Math.floor(i/8)]^=1<<(i%8);
+    assert.equal(Motion.decode(bytes.toString('base64'),e=>errors.push(e)), undefined);
+  }
+  assert.equal(errors.length,384);
+  assert.ok(errors.every(e=>e==='crc'));
+});
+
+test('integrity separates missing slots, bad order, duplicates, invalid packets and timing gaps', () => {
+  const check = new Motion.Integrity();
+  const push=(seq,us,hz=100)=>check.push({seq,us,hz,t:us/1000});
+  assert.equal(push(0xfffffffe,0,50),true);
+  assert.equal(push(0xffffffff,20000),true); // switching period
+  assert.equal(push(0,30010),true);
+  assert.equal(push(0,30010),false);
+  assert.equal(push(0xffffffff,20000),false);
+  assert.equal(push(1,30000),false);
+  assert.equal(push(1,30010),false);
+  assert.equal(push(3,60000),true);
+  assert.equal(push(4,75000),true);
+  assert.equal(push(5,90001),true);
+  for(const invalid of [corrupt,'!']) Motion.decode(invalid,e=>check.reject(e));
+  assert.deepEqual(check.stats,{frames:6,missing:2,duplicates:1,outOfOrder:3,crc:1,malformed:1,gaps:2});
+  const legacy=new Motion.Integrity();
+  assert.ok(legacy.push({t:0xfffffff8,seq:65535}));
+  assert.ok(legacy.push({t:12,seq:0}));
+  assert.equal(legacy.stats.gaps+legacy.stats.missing,0);
+});
+
+test('V2 preserves fractional times, microseconds and sequence across tracking, JSON and CSV', () => {
+  const tracker = new Motion.Tracker(), frames=[];
+  for(let i=0;i<80;i++){
+    const us=4321000000123+i*10001;
+    frames.push(tracker.push({t:us/1000,us,seq:i,hz:100,a:[0,0,1],g:[0,0,0],m:[1,0,0],q:[1,0,0,0],r:[0,0,0]}));
+    assert.equal(tracker.ready,i>=78);
+  }
+  assert.equal(frames[1].t,10.001);
+  const data=JSON.parse(JSON.stringify({format:'MotionLab-1',frames}));
+  assert.deepEqual(Motion.validate(data),frames);
+  const lines=Motion.csv(frames).split('\r\n');
+  assert.ok(lines[0].endsWith(',t_us,seq,hz'));
+  assert.ok(lines[2].endsWith(',4321000010124,1,100'));
+  for(const changes of [{us:3},{seq:-1},{seq:2**32},{hz:42},{t:10.01}]){
+    const invalid=[frames[0],{...frames[1],...changes}];
+    assert.throws(()=>Motion.validate({...data,frames:invalid}));
+  }
+});
+
+test('a missing slot at the rate transition interrupts integration even at 20 ms', () => {
+  const tracker=new Motion.Tracker();
+  const frame={a:[0,0,1],g:[0,0,0],q:[1,0,0,0],hz:50};
+  for(let i=0;i<40;i++) tracker.push({...frame,us:i*20000,seq:i});
+  assert.equal(tracker.ready,true);
+  const f=tracker.push({...frame,us:800000,seq:41,hz:100,a:[.5,0,1]});
+  assert.deepEqual(f.p,[0,0,0]);
+  assert.deepEqual(tracker.v,[0,0,0]);
+});
+
 test('decode signed axes, quaternion, degrees and invalid data', () => {
   const b = packet();
   const f = Motion.decode(b.toString('base64'));
@@ -103,7 +170,7 @@ function fixture() {
 
 // Simulate just the firmware-facing protocol. Compute and check the digest,
 // offsets and BLE proof separately, using node:crypto instead of WebCrypto.
-async function connect(t,type,{mtu=20,fault=''}={}) {
+async function connect(t,type,{mtu=20,fault='',modern=false}={}) {
   const ble = type==='ble';
   const state = {commands:[],frames:[],statuses:[],lost:0,maxWrite:0,received:[],completed:false};
   let outgoing='', usb, notify, disconnected, subscribed=false, size, sha, offset, challenge, nonceIndex=0;
@@ -124,7 +191,10 @@ async function connect(t,type,{mtu=20,fault=''}={}) {
     state.commands.push(cmd);
     switch(cmd) {
       case 'INFO':
-        return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing 5 4 ota_0 1 '+(ble?mtu:0));
+        return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing 5 4 ota_0 1 '+(ble?mtu:0)+(modern?' V2':''));
+      case 'STREAM':
+        assert.equal(line,'STREAM 2');
+        return reply('M '+packet().toString('base64')+'\nM2 '+v2+'\nOK 2\nM2 '+v2+'\nM '+packet().toString('base64'));
       case 'KEY':
         return reply(ble?'ERR key':'KEY '+key);
       case 'CHALLENGE':
@@ -216,6 +286,20 @@ async function connect(t,type,{mtu=20,fault=''}={}) {
 }
 
 for(const type of ['usb','ble']) {
+  test(type+' V2 handshake switches only after OK, handles split packets and status lines',async t=>{
+    const {link,state}=await connect(t,type,{modern:true});
+    assert.deepEqual(state.commands,['INFO','STREAM']);
+    // Flush serial fragments already enqueued by the mock device.
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(state.frames,[Motion.decode(v2)]);
+    const rejected=[];
+    link.onReject=reason=>rejected.push(reason);
+    const stats='T hz=100 mode=sent health=pass ok=123 fail=1 skip=2 overflow=3 usb=4 ble=5 repeat=6';
+    link.feed(Buffer.from('M2 '+corrupt+'\nM2 bad\n'+stats+'\n'+stats.replace('ok=123','ok=-1')+'\n'));
+    assert.deepEqual(link.stats,{hz:100,mode:'sent',health:'pass',ok:123,fail:1,skip:2,overflow:3,usb:4,ble:5,repeat:6});
+    assert.deepEqual(rejected,['crc','malformed']);
+    assert.equal(state.frames.length,1);
+  });
   test(type+' fragments, mixed status + sample, KEY permissions, close', async t=>{
     const {link,state,reply}=await connect(t,type);
     const frame = packet().toString('base64');

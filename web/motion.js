@@ -11,15 +11,65 @@ const Motion = (() => {
     const i=2*(y*c-z*b), j=2*(z*a-x*c), k=2*(x*b-y*a);
     return [a+w*i+y*k-z*j, b+w*j+z*i-x*k, c+w*k+x*j-y*i];
   }
-  function decode(payload) {
-    if (!/^[a-zA-Z0-9+/]{51}=$/.test(payload)) return;
+  function crc16(bytes){
+    let crc=0xffff;
+    for(const b of bytes){
+      crc^=b<<8;
+      for(let i=0;i<8;i++) crc=((crc<<1)^((crc&0x8000)?0x1021:0))&0xffff;
+    }
+    return crc;
+  }
+  function decode(payload,onReject) {
+    const reject=(why='malformed')=>{onReject?.(why)};
+    if (!/^(?:[a-zA-Z0-9+/]{51}=|[a-zA-Z0-9+/]{64})$/.test(payload)) return reject();
     const bytes=Uint8Array.from(atob(payload), c=>c.charCodeAt(0));
     const d=new DataView(bytes.buffer);
-    const vals=(n,base,scale) => Array.from({length:n},(_,i)=>d.getInt16(base+2*i,true)*scale);
-    const q=vals(4,24,1/16384), l=norm(q);
-    if (Math.abs(l-1)>.005) return;
-    return {t:d.getUint32(0,true),seq:d.getUint16(4,true),a:vals(3,6,16/32767),
-      g:vals(3,12,2000/32767),m:vals(3,18,800/32767),q:q.map(x=>x/l),r:vals(3,32,.01)};
+    const v2=bytes.length===48, base=v2?14:6;
+    let meta;
+    if(v2){
+      if(crc16(bytes.subarray(0,46))!==d.getUint16(46,true)) return reject('crc');
+      const us=Number(d.getBigUint64(0,true)), hz=d.getUint16(12,true);
+      if(!Number.isSafeInteger(us)||![50,100].includes(hz)) return reject();
+      meta={t:us/1000,us,seq:d.getUint32(8,true),hz};
+    }else meta={t:d.getUint32(0,true),seq:d.getUint16(4,true)};
+    const vals=(n,offset,scale) => Array.from({length:n},(_,i)=>d.getInt16(base+offset+2*i,true)*scale);
+    const q=vals(4,18,1/16384), l=norm(q);
+    if (Math.abs(l-1)>.005) return reject();
+    return {...meta,a:vals(3,0,16/32767),g:vals(3,6,2000/32767),m:vals(3,12,800/32767),
+      q:q.map(x=>x/l),r:vals(3,26,.01)};
+  }
+
+  // Only legacy millisecond clocks wrap. Subtract integer microseconds first.
+  function elapsed(f,prev){
+    return f.us===undefined?(f.t-prev.t)>>>0:(f.us-prev.us)/1000;
+  }
+  function step(f,prev){
+    const mod=f.us===undefined?65536:4294967296;
+    return (f.seq-prev.seq+mod)%mod;
+  }
+  function gap(f,prev,dt){return dt>1500/Math.min(f.hz||50,prev.hz||50)}
+  class Integrity {
+    constructor(){
+      this.stats={frames:0,missing:0,duplicates:0,outOfOrder:0,crc:0,malformed:0,gaps:0};
+      this.prev=null;
+    }
+    reject(reason){this.stats[reason==='crc'?'crc':'malformed']++}
+    push(f){
+      const prev=this.prev, s=this.stats;
+      if(prev){
+        const mod=f.us===undefined?65536:4294967296;
+        const advance=step(f,prev), dt=elapsed(f,prev);
+        if(!advance){s.duplicates++;return false}
+        if(advance>=mod/2||dt<=0||(f.us===undefined&&dt>=0x80000000)){
+          s.outOfOrder++;return false;
+        }
+        s.missing+=advance-1;
+        if(gap(f,prev,dt)) s.gaps++;
+      }
+      s.frames++;
+      this.prev=f;
+      return true;
+    }
   }
 
   // Short-burst displacement only. Learn gravity + constant bias from an initial
@@ -28,22 +78,29 @@ const Motion = (() => {
     constructor(){this.reset()}
     reset(){
       this.bias=v3(); this.p=v3(); this.v=v3(); this.n=0; this.still=0;
-      this.ready=false; this.last=null; this.time=0;
+      this.ready=false; this.prev=null; this.time=0;
     }
     push(f){
-      const diff=this.last===null?0:(f.t-this.last)>>>0;
-      if(this.last!==null && (!diff || diff>120000)) return;
-      this.time+=diff; this.last=f.t;
+      const diff=this.prev?elapsed(f,this.prev):0;
+      if(this.prev && (diff<=0 || diff>120000)) return;
+      // A missing slot at the 50/100 Hz transition can look like a normal
+      // 20 ms interval. Never integrate through a known sequence gap.
+      const interrupted=this.prev&&(gap(f,this.prev,diff)||
+        (f.seq!==undefined&&this.prev.seq!==undefined&&step(f,this.prev)!==1));
+      if(!this.prev) this.startUs=f.us;
+      this.time=f.us===undefined?this.time+diff:(f.us-this.startUs)/1000;
+      this.prev=f;
       const a=rotate(f.q,f.a);
       const still=norm(f.g)<3 && Math.abs(norm(a)-1)<.035;
       if(!this.ready){
-        if(!still){this.n=0; this.bias=v3()}
-        else {
+        if(!still||interrupted){this.n=0; this.bias=v3()}
+        if(still){
+          if(!this.n) this.stillStart=this.time;
           this.n++;
           this.bias=this.bias.map((x,i)=>x+(a[i]-x)/this.n);
-          this.ready=this.n>=40;
+          this.ready=this.time-this.stillStart>=780;
         }
-      } else if(diff>120){
+      } else if(interrupted){
         this.v=v3(); this.still=0;
       } else {
         const dt=diff/1000, linear=a.map((x,i)=>x-this.bias[i]);
@@ -82,9 +139,20 @@ const Motion = (() => {
     let last=-1;
     return data.frames.map(row=>{
       const t=row.t;
-      if(!Number.isSafeInteger(t)||t<=last||t>86400000||(last===-1&&t!==0)) throw Error('记录时间戳无效');
+      if(!Number.isFinite(t)||t<=last||t>86400000||(last===-1&&t!==0)||
+        (row.us===undefined&&!Number.isInteger(t))) throw Error('记录时间戳无效');
       last=t;
       const f={t};
+      if((row.us===undefined)!==(data.frames[0].us===undefined)) throw Error('记录的时间单位不一致');
+      if(row.us!==undefined){
+        if(!Number.isSafeInteger(row.us)||row.us<0||t!==(row.us-data.frames[0].us)/1000||
+          ![50,100].includes(row.hz)||row.seq===undefined) throw Error('微秒时间戳或采样率无效');
+        f.us=row.us;f.hz=row.hz;
+      }
+      if(row.seq!==undefined){
+        if(!Number.isInteger(row.seq)||row.seq<0||row.seq>(f.us===undefined?65535:0xffffffff)) throw Error('记录序号无效');
+        f.seq=row.seq;
+      }
       for (const [key,len] of Object.entries(keys)){
         const v=row[key];
         if(!Array.isArray(v)||v.length!==len||!v.every(x=>Number.isFinite(x)&&Math.abs(x)<1e6)) throw Error('记录数据格式错误');
@@ -95,9 +163,12 @@ const Motion = (() => {
     });
   }
   function csv(frames) {
-    return ['t_ms,ax_g,ay_g,az_g,gx_deg_s,gy_deg_s,gz_deg_s,mx_uT,my_uT,mz_uT,qw,qx,qy,qz,roll_deg,pitch_deg,yaw_deg,x_m,y_m,z_m',
-      ...frames.map(f=>[f.t,...Object.keys(keys).flatMap(k=>f[k].map(x=>x.toFixed(6)))].join(','))].join('\r\n');
+    const meta=['us','seq','hz'].filter(k=>frames.some(f=>f[k]!==undefined));
+    const fields={us:'t_us',seq:'seq',hz:'hz'};
+    const header='t_ms,ax_g,ay_g,az_g,gx_deg_s,gy_deg_s,gz_deg_s,mx_uT,my_uT,mz_uT,qw,qx,qy,qz,roll_deg,pitch_deg,yaw_deg,x_m,y_m,z_m';
+    return [[header,...meta.map(k=>fields[k])].join(','),
+      ...frames.map(f=>[f.t,...Object.keys(keys).flatMap(k=>f[k].map(x=>x.toFixed(6))),...meta.map(k=>f[k])].join(','))].join('\r\n');
   }
-  return {Tracker,rotate,decode,validate,demo,csv};
+  return {Tracker,Integrity,elapsed,rotate,decode,validate,demo,csv};
 })();
 if(typeof module!=='undefined') module.exports=Motion;

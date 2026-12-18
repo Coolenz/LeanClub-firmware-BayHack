@@ -62,6 +62,8 @@ h1,h2{font-size:18px;font-weight:650;letter-spacing:-.4px}.scene{position:relati
 .time{color:#77869c;font:14px 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}.time strong{color:#182942;font-weight:600}.time span:first-of-type{margin:0 2px;color:#a0aec1}
 #speed{height:34px;padding:0 8px;width:76px;color:#35475e;font-size:13px}
 footer{font-size:12px;color:#6f8098;margin-top:13px;line-height:1.6;padding:0 4px}#count{white-space:nowrap}
+#quality{padding:9px 0;border-bottom:1px solid var(--line);font-size:13px;line-height:1.8;color:var(--muted)}
+#quality summary{cursor:pointer;font-weight:600;color:#344d6a}#quality p:last-child{font-size:12px}
 dialog{width:min(450px,94vw);border:0;padding:22px 25px 26px;border-radius:16px;color:#24344a;box-shadow:0 20px 80px #10244326}
 dialog::backdrop{background:#172f5744;backdrop-filter:blur(3px)}dialog p,dialog h3{margin:14px 0;line-height:1.75}dialog h3{font-size:14px}dialog p{font-size:13px;color:var(--muted)}
 dialog label{font-weight:600;font-size:13px;display:block;margin:14px 0}dialog input{display:block;width:100%;padding:9px;border:1px solid #dde3ec;border-radius:8px;margin-top:8px;font-weight:400}
@@ -123,6 +125,12 @@ dialog progress{display:block;margin-top:16px;width:100%;accent-color:var(--blue
     </section>
   </section>
   <section class="panel player">
+    <details id="quality" hidden>
+      <summary id="qualityTitle"></summary>
+      <p id="qualityLink"></p>
+      <p id="qualityDevice" hidden></p>
+      <p>相邻时间戳间隔超过采样周期的 1.5 倍计为一次时间缺口。缺序可包含设备漏采和链路丢帧，各项统计可能重叠。</p>
+    </details>
     <div class="row commands">
       <button id="record"><span class="recordDot"></span><span id="recordText">开始记录</span></button>
       <button id="live" class="plain" hidden><i data-icon="signal"></i>回到实时</button>
@@ -140,7 +148,7 @@ dialog progress{display:block;margin-top:16px;width:100%;accent-color:var(--blue
         <button id="play" class="icon primary" aria-label="播放" title="播放"><i data-icon="play"></i></button>
         <button id="loop" class="icon plain" aria-label="循环播放" title="循环播放" aria-pressed="false"><i data-icon="loop"></i></button>
       </div>
-      <div class="scrub"><input type="range" min="0" max="16000" value="12500" step="1" id="seek" aria-label="回放位置"><div id="ticks"></div></div>
+      <div class="scrub"><input type="range" min="0" max="16000" value="12500" step="0.001" id="seek" aria-label="回放位置"><div id="ticks"></div></div>
       <div class="time"><strong id="current"></strong><span> / </span><span id="duration"></span></div>
       <select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
     </div>
@@ -186,15 +194,65 @@ const Motion = (() => {
     const i=2*(y*c-z*b), j=2*(z*a-x*c), k=2*(x*b-y*a);
     return [a+w*i+y*k-z*j, b+w*j+z*i-x*k, c+w*k+x*j-y*i];
   }
-  function decode(payload) {
-    if (!/^[a-zA-Z0-9+/]{51}=$/.test(payload)) return;
+  function crc16(bytes){
+    let crc=0xffff;
+    for(const b of bytes){
+      crc^=b<<8;
+      for(let i=0;i<8;i++) crc=((crc<<1)^((crc&0x8000)?0x1021:0))&0xffff;
+    }
+    return crc;
+  }
+  function decode(payload,onReject) {
+    const reject=(why='malformed')=>{onReject?.(why)};
+    if (!/^(?:[a-zA-Z0-9+/]{51}=|[a-zA-Z0-9+/]{64})$/.test(payload)) return reject();
     const bytes=Uint8Array.from(atob(payload), c=>c.charCodeAt(0));
     const d=new DataView(bytes.buffer);
-    const vals=(n,base,scale) => Array.from({length:n},(_,i)=>d.getInt16(base+2*i,true)*scale);
-    const q=vals(4,24,1/16384), l=norm(q);
-    if (Math.abs(l-1)>.005) return;
-    return {t:d.getUint32(0,true),seq:d.getUint16(4,true),a:vals(3,6,16/32767),
-      g:vals(3,12,2000/32767),m:vals(3,18,800/32767),q:q.map(x=>x/l),r:vals(3,32,.01)};
+    const v2=bytes.length===48, base=v2?14:6;
+    let meta;
+    if(v2){
+      if(crc16(bytes.subarray(0,46))!==d.getUint16(46,true)) return reject('crc');
+      const us=Number(d.getBigUint64(0,true)), hz=d.getUint16(12,true);
+      if(!Number.isSafeInteger(us)||![50,100].includes(hz)) return reject();
+      meta={t:us/1000,us,seq:d.getUint32(8,true),hz};
+    }else meta={t:d.getUint32(0,true),seq:d.getUint16(4,true)};
+    const vals=(n,offset,scale) => Array.from({length:n},(_,i)=>d.getInt16(base+offset+2*i,true)*scale);
+    const q=vals(4,18,1/16384), l=norm(q);
+    if (Math.abs(l-1)>.005) return reject();
+    return {...meta,a:vals(3,0,16/32767),g:vals(3,6,2000/32767),m:vals(3,12,800/32767),
+      q:q.map(x=>x/l),r:vals(3,26,.01)};
+  }
+
+  // Only legacy millisecond clocks wrap. Subtract integer microseconds first.
+  function elapsed(f,prev){
+    return f.us===undefined?(f.t-prev.t)>>>0:(f.us-prev.us)/1000;
+  }
+  function step(f,prev){
+    const mod=f.us===undefined?65536:4294967296;
+    return (f.seq-prev.seq+mod)%mod;
+  }
+  function gap(f,prev,dt){return dt>1500/Math.min(f.hz||50,prev.hz||50)}
+  class Integrity {
+    constructor(){
+      this.stats={frames:0,missing:0,duplicates:0,outOfOrder:0,crc:0,malformed:0,gaps:0};
+      this.prev=null;
+    }
+    reject(reason){this.stats[reason==='crc'?'crc':'malformed']++}
+    push(f){
+      const prev=this.prev, s=this.stats;
+      if(prev){
+        const mod=f.us===undefined?65536:4294967296;
+        const advance=step(f,prev), dt=elapsed(f,prev);
+        if(!advance){s.duplicates++;return false}
+        if(advance>=mod/2||dt<=0||(f.us===undefined&&dt>=0x80000000)){
+          s.outOfOrder++;return false;
+        }
+        s.missing+=advance-1;
+        if(gap(f,prev,dt)) s.gaps++;
+      }
+      s.frames++;
+      this.prev=f;
+      return true;
+    }
   }
 
   // Short-burst displacement only. Learn gravity + constant bias from an initial
@@ -203,22 +261,29 @@ const Motion = (() => {
     constructor(){this.reset()}
     reset(){
       this.bias=v3(); this.p=v3(); this.v=v3(); this.n=0; this.still=0;
-      this.ready=false; this.last=null; this.time=0;
+      this.ready=false; this.prev=null; this.time=0;
     }
     push(f){
-      const diff=this.last===null?0:(f.t-this.last)>>>0;
-      if(this.last!==null && (!diff || diff>120000)) return;
-      this.time+=diff; this.last=f.t;
+      const diff=this.prev?elapsed(f,this.prev):0;
+      if(this.prev && (diff<=0 || diff>120000)) return;
+      // A missing slot at the 50/100 Hz transition can look like a normal
+      // 20 ms interval. Never integrate through a known sequence gap.
+      const interrupted=this.prev&&(gap(f,this.prev,diff)||
+        (f.seq!==undefined&&this.prev.seq!==undefined&&step(f,this.prev)!==1));
+      if(!this.prev) this.startUs=f.us;
+      this.time=f.us===undefined?this.time+diff:(f.us-this.startUs)/1000;
+      this.prev=f;
       const a=rotate(f.q,f.a);
       const still=norm(f.g)<3 && Math.abs(norm(a)-1)<.035;
       if(!this.ready){
-        if(!still){this.n=0; this.bias=v3()}
-        else {
+        if(!still||interrupted){this.n=0; this.bias=v3()}
+        if(still){
+          if(!this.n) this.stillStart=this.time;
           this.n++;
           this.bias=this.bias.map((x,i)=>x+(a[i]-x)/this.n);
-          this.ready=this.n>=40;
+          this.ready=this.time-this.stillStart>=780;
         }
-      } else if(diff>120){
+      } else if(interrupted){
         this.v=v3(); this.still=0;
       } else {
         const dt=diff/1000, linear=a.map((x,i)=>x-this.bias[i]);
@@ -257,9 +322,20 @@ const Motion = (() => {
     let last=-1;
     return data.frames.map(row=>{
       const t=row.t;
-      if(!Number.isSafeInteger(t)||t<=last||t>86400000||(last===-1&&t!==0)) throw Error('记录时间戳无效');
+      if(!Number.isFinite(t)||t<=last||t>86400000||(last===-1&&t!==0)||
+        (row.us===undefined&&!Number.isInteger(t))) throw Error('记录时间戳无效');
       last=t;
       const f={t};
+      if((row.us===undefined)!==(data.frames[0].us===undefined)) throw Error('记录的时间单位不一致');
+      if(row.us!==undefined){
+        if(!Number.isSafeInteger(row.us)||row.us<0||t!==(row.us-data.frames[0].us)/1000||
+          ![50,100].includes(row.hz)||row.seq===undefined) throw Error('微秒时间戳或采样率无效');
+        f.us=row.us;f.hz=row.hz;
+      }
+      if(row.seq!==undefined){
+        if(!Number.isInteger(row.seq)||row.seq<0||row.seq>(f.us===undefined?65535:0xffffffff)) throw Error('记录序号无效');
+        f.seq=row.seq;
+      }
       for (const [key,len] of Object.entries(keys)){
         const v=row[key];
         if(!Array.isArray(v)||v.length!==len||!v.every(x=>Number.isFinite(x)&&Math.abs(x)<1e6)) throw Error('记录数据格式错误');
@@ -270,18 +346,21 @@ const Motion = (() => {
     });
   }
   function csv(frames) {
-    return ['t_ms,ax_g,ay_g,az_g,gx_deg_s,gy_deg_s,gz_deg_s,mx_uT,my_uT,mz_uT,qw,qx,qy,qz,roll_deg,pitch_deg,yaw_deg,x_m,y_m,z_m',
-      ...frames.map(f=>[f.t,...Object.keys(keys).flatMap(k=>f[k].map(x=>x.toFixed(6)))].join(','))].join('\r\n');
+    const meta=['us','seq','hz'].filter(k=>frames.some(f=>f[k]!==undefined));
+    const fields={us:'t_us',seq:'seq',hz:'hz'};
+    const header='t_ms,ax_g,ay_g,az_g,gx_deg_s,gy_deg_s,gz_deg_s,mx_uT,my_uT,mz_uT,qw,qx,qy,qz,roll_deg,pitch_deg,yaw_deg,x_m,y_m,z_m';
+    return [[header,...meta.map(k=>fields[k])].join(','),
+      ...frames.map(f=>[f.t,...Object.keys(keys).flatMap(k=>f[k].map(x=>x.toFixed(6))),...meta.map(k=>f[k])].join(','))].join('\r\n');
   }
-  return {Tracker,rotate,decode,validate,demo,csv};
+  return {Tracker,Integrity,elapsed,rotate,decode,validate,demo,csv};
 })();
 if(typeof module!=='undefined') module.exports=Motion;
 
 </script>
 <script>
 class DeviceLink {
-  constructor(onFrame,onStatus,onLost) {
-    Object.assign(this,{onFrame,onStatus,onLost,partial:'',mtu:20,encoder:new TextEncoder(),decoder:new TextDecoder()});
+  constructor(onFrame,onStatus,onLost,onReject,onStats) {
+    Object.assign(this,{onFrame,onStatus,onLost,onReject,onStats,partial:'',mtu:20,encoder:new TextEncoder(),decoder:new TextDecoder()});
   }
   async open(type){
     this.type=type;
@@ -305,9 +384,10 @@ class DeviceLink {
     }
     await this.write('\n');
     const info=await this.ask('INFO','INFO MotionLab ',4500);
-    const [,,version,status,sda,scl,slot,ble,mtu]=info.split(' ');
-    this.info={version,status,sda,scl,slot,ble:ble==='1'};
+    const [,,version,status,sda,scl,slot,ble,mtu,cap]=info.split(' ');
     this.mtu=Math.min(244,Math.max(20,Number(mtu)||20));
+    if(cap==='V2') await this.ask('STREAM 2','OK 2');
+    this.info={version,status,sda,scl,slot,ble:ble==='1'};
     return this.info;
   }
   async readLoop(){
@@ -339,18 +419,48 @@ class DeviceLink {
     try {await this.port?.close()} catch{}
     if(this.device?.gatt.connected) this.device.gatt.disconnect();
   }
+  static telemetry(data){
+    if(!['wait','sent','failed'].includes(data?.mode)||!['base','trial','pass','fallback'].includes(data.health)) return;
+    const result={mode:data.mode,health:data.health};
+    for(const key of ['hz','ok','fail','skip','overflow','usb','ble','repeat']){
+      const n=Number(data[key]);
+      if(!/^\d+$/.test(data[key])||!Number.isSafeInteger(n)) return;
+      result[key]=n;
+    }
+    for(const key of ['idle','cost_us','peak_us']){
+      const n=Number(data[key]);
+      if(/^\d+$/.test(data[key])&&Number.isSafeInteger(n)) result[key]=n;
+    }
+    if([50,100].includes(result.hz)) return result;
+  }
   feed(value){
     this.partial+=this.decoder.decode(value,{stream:true});
     const lines=this.partial.split('\n');
     this.partial=lines.pop().slice(-300);
     for(let line of lines){
       line=line.trim();
-      if(line.startsWith('M ')){
-        const frame=Motion.decode(line.slice(2));
+      if(line.startsWith('M ')||line.startsWith('M2 ')){
+        const v2=line.startsWith('M2 ');
+        if(this.protocol!==(v2?2:1)) continue;
+        const payload=line.slice(v2?3:2);
+        if(payload.length!==(v2?64:52)){this.onReject?.('malformed');continue}
+        const frame=Motion.decode(payload,this.onReject);
         if(frame) this.onFrame(frame);
+      }else if(line.startsWith('T ')&&this.protocol===2){
+        const stats=DeviceLink.telemetry(Object.fromEntries(line.slice(2).split(' ').map(part=>part.split('='))));
+        if(stats){this.stats=stats;this.onStats?.(stats)}
       }else if(/^S (ready|missing|error)$/.test(line)) this.onStatus(line.slice(2));
       else if(this.wait && line.startsWith('ERR ')) this.wait.fail(Error('设备返回 '+line));
-      else if(this.wait && line.startsWith(this.wait.prefix)) this.wait.ok(line);
+      else if(this.wait && line.startsWith(this.wait.prefix)){
+        // Commit the negotiated format before processing the next line, even
+        // when INFO, OK and samples share a USB read or BLE notification.
+        if(this.wait.prefix==='INFO MotionLab '&&line.split(' ')[9]!=='V2') this.protocol=1;
+        if(this.wait.prefix==='OK 2'){
+          if(line!=='OK 2') continue;
+          this.protocol=2;
+        }
+        this.wait.ok(line);
+      }
     }
   }
   async write(text){
@@ -635,6 +745,7 @@ const tracker=new Motion.Tracker();
 let clip=demo, cursor=14400, playing=false, looping=false, recording=false, isLive=false;
 let link=null, connecting=false, sensor='missing', busy=false, cancel=false, lastFrame=0;
 let liveFrames=[], take=[], origin, simIndex=0, started=0, liveName='', timer, lastTick=performance.now();
+let session, takeCheck;
 let wiring='';
 const clips=new Map();
 const duration=frames=>frames.at(-1)?.t||0;
@@ -755,6 +866,16 @@ $('json').onchange=async e=>{
     if(file.size>50*1024*1024)throw Error('记录超过 50 MB');
     const data=JSON.parse(await file.text());
     const item={id:Date.now(),name:file.name.replace(/\.json$/i,'').slice(0,55),simulated:data.simulated===true,frames:Motion.validate(data)};
+    if(!item.simulated&&data.quality){
+      const counters=new Motion.Integrity().stats;
+      for(const k in counters){
+        const value=data.quality.link?.[k];
+        if(!Number.isSafeInteger(value)||value<0) throw Error('采集统计无效');
+        counters[k]=value;
+      }
+      if(counters.frames!==item.frames.length) throw Error('采集帧数不符');
+      item.quality={link:counters,device:DeviceLink.telemetry(data.quality.device)??null};
+    }
     if(recording)return;
     keep(item);view(item);cursor=duration(item.frames);toast('已导入 '+item.frames.length+' 帧');
   }catch(err){toast('导入失败，'+err.message)}
@@ -770,7 +891,8 @@ $('jsonOut').onclick=()=>save('json');$('csvOut').onclick=()=>save('csv');
 
 function capture(f){
   if(!take.length) origin=f;
-  take.push({...f,t:f.t-origin.t,p:f.p.map((v,i)=>v-origin.p[i])});
+  const t=f.us===undefined?f.t-origin.t:(f.us-origin.us)/1000;
+  take.push({...f,t,p:f.p.map((v,i)=>v-origin.p[i])});
   dirty=true;
   if(take.length>=90000) finish('已达到 90,000 帧记录上限');
 }
@@ -779,6 +901,7 @@ function finish(message=''){
   recording=false;
   if(take.length){
     const item={id:Date.now(),name:liveName,simulated:!link,frames:take};
+    if(link) item.quality={link:{...takeCheck.stats},device:link.stats??null};
     keep(item);view(item);cursor=duration(take);
     toast((message?message+'，':'')+'已保存 '+take.length+' 帧，点击播放可回看');
   }else {controls();toast('未收到数据，未生成记录')}
@@ -786,6 +909,7 @@ function finish(message=''){
 $('record').onclick=()=>{
   if(recording)return finish();
   recording=true;playing=false;isLive=false;take=[];started=performance.now();simIndex=0;
+  takeCheck=new Motion.Integrity();
   liveName=(link?'实测':'模拟')+' · '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
   if(!link)toast('正在记录 16 秒模拟动作，可随时停止');
   controls();
@@ -800,9 +924,18 @@ function status(value){
   }
   if(changed) controls();
 }
+function rejected(reason){
+  session.reject(reason);
+  if(recording) takeCheck.reject(reason);
+  dirty=true;
+}
 function sample(raw){
+  if(!session.push(raw)){
+    if(recording) takeCheck.stats[raw.seq===session.prev.seq?'duplicates':'outOfOrder']++;
+    dirty=true;return;
+  }
   lastFrame=performance.now();
-  if(tracker.last!==null&&((raw.t-tracker.last)>>>0)>120000){
+  if(tracker.prev&&Motion.elapsed(raw,tracker.prev)>120000){
     if(recording) finish('设备时间中断');
     tracker.reset();liveFrames=[];
   }
@@ -810,8 +943,9 @@ function sample(raw){
   if(!f)return;
   status('ready');
   if(tracker.ready!==was)controls();
-  liveFrames.push(f);if(liveFrames.length>1500)liveFrames.shift();
-  if(recording)capture(f);
+  liveFrames.push(f);
+  while(liveFrames.length>3000||f.t-liveFrames[0].t>30000)liveFrames.shift();
+  if(recording){takeCheck.push(raw);capture(f)}
   if(isLive)dirty=true;
 }
 function clearLink(){
@@ -823,15 +957,17 @@ function clearLink(){
 }
 async function connect(type){
   connecting=true;controls();
+  session=new Motion.Integrity();
   const dev=new DeviceLink(sample,status,()=>{
     if(dev!==link)return;
     clearLink();if(!busy)toast('设备连接已断开');
-  });
+  },rejected,()=>dirty=true);
   link=dev;
   try{
     const info=await dev.open(type);
     if(link!==dev)return;
-    sensor=info.status;connecting=false;goLive();
+    if(!lastFrame) sensor=info.status;
+    connecting=false;goLive();
   }catch(err){
     await dev.close();
     if(link===dev)clearLink();
@@ -916,12 +1052,37 @@ $('startOTA').onclick=async()=>{
 };
 window.addEventListener('beforeunload',e=>{if(busy||recording){e.preventDefault();e.returnValue=''}});
 
+function showQuality(frame){
+  const live=isLive||recording;
+  const s=live?(link&&(recording?takeCheck:session).stats):clip.quality?.link;
+  $('quality').hidden=!s;
+  if(!s)return;
+  const d=live?link.stats:clip.quality.device;
+  const v2=live?link.protocol===2:frame?.us!==undefined;
+  // Health is reported for the rate in the most recent device snapshot.
+  // The graph header independently measures frame rate at the playback cursor.
+  const hz=d?.hz??frame?.hz;
+  const health={base:'基准采集',trial:'验证中',pass:'验证通过',fallback:'已回退'};
+  const mode={wait:'待发送',sent:'已发送',failed:'发送失败'};
+  const state=!v2?'旧版毫秒协议':(hz?hz+' Hz · ':'')+(d?health[d.health]+' · 六轴命令'+mode[d.mode]:'等待设备统计');
+  const scope=recording?'本次录制':isLive?'本次连接':'录制结束';
+  $('qualityTitle').textContent=scope+' · '+state+' · 缺序 '+s.missing+(v2?' · CRC 拒收 '+s.crc:'');
+  $('qualityLink').textContent='接收端　有效 '+s.frames+' 帧 · 重复 '+s.duplicates+' · 乱序 '+s.outOfOrder+
+    ' · 格式错误 '+s.malformed+' · 时间缺口 '+s.gaps+' 次';
+  $('qualityDevice').hidden=!d;
+  if(d) $('qualityDevice').textContent='设备开机累计　采集 '+d.ok+' · 失败 '+d.fail+' · 跳过 '+d.skip+
+    (d.idle==null?'':' · 等待 '+d.idle)+' · 缓冲溢出 '+d.overflow+' · USB 丢弃 '+d.usb+
+    ' · 蓝牙丢弃 '+d.ble+' · 重复读数 '+d.repeat+
+    (d.cost_us==null||d.peak_us==null?'':' · 最近 / 最长读取 '+d.cost_us+' / '+d.peak_us+' μs');
+}
+
 function display(){
   const frames=recording?take:isLive?liveFrames:clip.frames;
   const total=duration(frames),cur=recording||isLive?total:cursor;
   let lo=0,hi=frames.length;
   while(lo<hi){const mid=(lo+hi)>>>1;if(frames[mid].t<=cur)lo=mid+1;else hi=mid}
   const idx=lo-1,f=frames[idx],mode=$('mode').value;
+  showQuality(f);
   scene.draw(frames,idx,mode);
   const warn=$('notice');
   warn.textContent=!isLive?'':sensor==='error'?'IMU 数据异常，请检查 I²C 接线和模块型号':sensor!=='ready'?'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl:!tracker.ready?'请保持静止约 1 秒，正在估计重力与零偏':'';
@@ -934,7 +1095,7 @@ function display(){
     $(k).innerHTML=axes(f?f[k]:[null,null,null],k==='a'?2:1);
     graph($('plot'+k),frames,k,idx);
   }
-  const n=frames.length-1,j=Math.max(0,n-50),dt=frames[n]?.t-frames[j]?.t;
+  const n=idx,j=Math.max(0,n-(f?.hz||50)),dt=frames[n]?.t-frames[j]?.t;
   $('rate').textContent=dt?Math.round(1000*(n-j)/dt)+' Hz':'— Hz';
   $('count').textContent=frames.length.toLocaleString()+' 帧';
   $('seek').max=total||1;$('seek').value=cur;

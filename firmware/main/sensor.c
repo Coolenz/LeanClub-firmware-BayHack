@@ -12,21 +12,38 @@
 
 // Register map and scales from ESP32/IIC/components/imu_module/imu_i2c_driver.c.
 enum {
-    IMU_ADDR = 0x23, REG_ACCEL = 0x04, REG_GYRO = 0x0a, REG_MAG = 0x10,
-    REG_QUAT = 0x16, REG_EULER = 0x26, TIMEOUT_MS = 20,
+    IMU_ADDR = 0x23, REG_VERSION = 0x01, REG_ACCEL = 0x04, REG_GYRO = 0x0a,
+    REG_MAG = 0x10, REG_QUAT = 0x16, REG_EULER = 0x26, REG_ALGORITHM = 0x61,
+    ALGORITHM_SIX_AXIS = 0x06, TIMEOUT_MS = 20,
+    RETRY_US = 1000000, SETTLE_US = 1000000, WRITE_GUARD_US = 5000000,
 };
 
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t imu;
 static enum { ERROR_STATE, MISSING, READY } state = ERROR_STATE;
+static enum { MODE_WAIT, MODE_SETTLING, MODE_SENT, MODE_FAILED } mode = MODE_WAIT;
+static bool attempted;
 static int64_t retry_us;
+static int64_t next_write_us;
 static const char *stage = "init";
 static esp_err_t last_error;
 static uint8_t last_reg;
+// Retain the unquantized register bytes for DIAG without adding bus traffic.
+static uint8_t sample_cache[REG_EULER + 12];
 
 const char *sensor_status(void)
 {
     return state == READY ? "ready" : state == MISSING ? "missing" : "error";
+}
+
+const char *sensor_mode(void)
+{
+    return mode == MODE_SENT ? "sent" : mode == MODE_FAILED ? "failed" : "wait";
+}
+
+bool sensor_attempted(void)
+{
+    return attempted;
 }
 
 esp_err_t sensor_init(void)
@@ -55,6 +72,7 @@ esp_err_t sensor_init(void)
         return err;
     }
     state = MISSING;
+    mode = MODE_WAIT;
     retry_us = 0;
     return ESP_OK;
 }
@@ -71,6 +89,7 @@ esp_err_t sensor_recover(int *sda_high, int *scl_high)
             imu = NULL;
         }
         state = ERROR_STATE;
+        mode = MODE_WAIT;
         stage = "detach";
         esp_err_t e = i2c_del_master_bus(bus);
         if (e != ESP_OK) return e;
@@ -100,6 +119,8 @@ static bool read_reg(uint8_t reg, void *dst, size_t len)
     stage = "read";
     last_reg = reg;
     last_error = i2c_master_transmit_receive(imu, &reg, 1, dst, len, TIMEOUT_MS);
+    if (last_error == ESP_OK && reg + len <= sizeof(sample_cache))
+        memcpy(sample_cache + reg, dst, len);
     return last_error == ESP_OK;
 }
 
@@ -107,15 +128,21 @@ void sensor_diagnostics(char *out, size_t capacity)
 {
     int used = snprintf(out, capacity, "stage=%s reg=%02x err=%d", stage,
                         (unsigned)last_reg, (int)last_error);
-    if (!imu || used < 0 || (size_t)used >= capacity) return;
-    esp_err_t probe = i2c_master_probe(bus, IMU_ADDR, TIMEOUT_MS);
-    used += snprintf(out+used, capacity-used, " probe=%d", (int)probe);
-    if (probe != ESP_OK) return;
-    const uint8_t regs[] = {1, REG_ACCEL, REG_GYRO, REG_MAG, REG_QUAT, REG_EULER};
+    if (!imu || used < 0 || (size_t)used >= capacity || mode == MODE_SETTLING) return;
+    if (state == READY) {
+        used += snprintf(out+used, capacity-used, " cached=1");
+    } else {
+        esp_err_t probe = i2c_master_probe(bus, IMU_ADDR, TIMEOUT_MS);
+        used += snprintf(out+used, capacity-used, " probe=%d", (int)probe);
+        if (probe != ESP_OK) return;
+    }
+    const uint8_t regs[] = {REG_VERSION, REG_ACCEL, REG_GYRO, REG_MAG, REG_QUAT, REG_EULER};
     const uint8_t sizes[] = {3, 6, 6, 6, 16, 12};
     uint8_t data[16];
     for (size_t i=0; i<sizeof(regs) && (size_t)used+10+2*sizes[i]<capacity; ++i) {
-        esp_err_t e = i2c_master_transmit_receive(imu, &regs[i], 1, data, sizes[i], TIMEOUT_MS);
+        esp_err_t e = ESP_OK;
+        if (state == READY) memcpy(data, sample_cache + regs[i], sizes[i]);
+        else e = i2c_master_transmit_receive(imu, &regs[i], 1, data, sizes[i], TIMEOUT_MS);
         used += snprintf(out+used, capacity-used, " %02x:", (unsigned)regs[i]);
         if (e != ESP_OK) {
             used += snprintf(out+used, capacity-used, "!%d", (int)e);
@@ -159,8 +186,37 @@ static bool read_sample(uint8_t sample[32])
     return true;
 }
 
+static bool configure_fusion(void)
+{
+    // ACK alone is insufficient: another device may share the same address.
+    // The supplied protocol provides no unique chip ID. Require a plausible
+    // version and valid attitude register layout before the only write.
+    uint8_t version[3], preflight[32];
+    if (!read_reg(REG_VERSION, version, sizeof(version))) return false;
+    stage = "version";
+    if (version[0] == 0xff || !(version[0] | version[1] | version[2])) return false;
+    if (!read_sample(preflight)) return false;
+
+    // Match YbImuI2cLib.set_algo_type(6): one register, one data byte.
+    // No supported readback exists in the vendor driver.
+    const uint8_t command[] = {REG_ALGORITHM, ALGORITHM_SIX_AXIS};
+    stage = "fusion";
+    last_reg = REG_ALGORITHM;
+    last_error = i2c_master_transmit(imu, command, sizeof(command), TIMEOUT_MS);
+    int64_t now = esp_timer_get_time();
+    // Bound repeated writes on a noisy or repeatedly disconnected bus.
+    next_write_us = now + WRITE_GUARD_US;
+    if (last_error != ESP_OK) return false;
+    stage = "settle";
+    state = MISSING;
+    mode = MODE_SETTLING;
+    retry_us = now + SETTLE_US;
+    return true;
+}
+
 bool sensor_poll(uint8_t out[32])
 {
+    attempted = false;
     if (!imu || !out) return false;
     if (state != READY) {
         if (esp_timer_get_time() < retry_us) return false;
@@ -169,15 +225,37 @@ bool sensor_poll(uint8_t out[32])
         last_reg = 0;
         esp_err_t err = last_error = i2c_master_probe(bus, IMU_ADDR, TIMEOUT_MS);
         if (err != ESP_OK) {
+            attempted = true;
             state = err == ESP_ERR_NOT_FOUND ? MISSING : ERROR_STATE;
-            retry_us = esp_timer_get_time() + 1000000;
+            mode = MODE_WAIT;
+            retry_us = esp_timer_get_time() + RETRY_US;
             return false;
         }
+        if (mode == MODE_WAIT || mode == MODE_FAILED) {
+            if (esp_timer_get_time() < next_write_us) {
+                stage = "cooldown";
+                retry_us = next_write_us;
+                return false;
+            }
+            if (!configure_fusion()) {
+                attempted = true;
+                state = ERROR_STATE;
+                mode = MODE_FAILED;
+                retry_us = esp_timer_get_time() + RETRY_US;
+                if (retry_us < next_write_us) retry_us = next_write_us;
+            }
+            return false;
+        }
+        mode = MODE_SENT;
     }
+    attempted = true;
     uint8_t sample[32];
     if (!read_sample(sample)) {
         state = ERROR_STATE;
-        retry_us = esp_timer_get_time() + 1000000;
+        // A bus fault may mean reconnection. Invalid orientation alone does
+        // not imply a new device and should never cause a write loop.
+        if (last_error != ESP_OK) mode = MODE_WAIT;
+        retry_us = esp_timer_get_time() + RETRY_US;
         return false;
     }
     memcpy(out, sample, sizeof(sample));
