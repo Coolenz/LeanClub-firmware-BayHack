@@ -88,7 +88,7 @@ const data=JSON.stringify(item);
 save('capture.json',data);
 save('capture.csv','\uFEFF'+Motion.csv(frames));
 save('summary.json',JSON.stringify(summary,null,2));
-const app=fs.readFileSync(path.join(__dirname,'..','MotionLab.html'),'utf8');
+const app=fs.readFileSync(path.join(__dirname,'..','LeanClub-Lite.html'),'utf8');
 const script='<script>view('+data.replace(/</g,'\\u003c')+');cursor=duration(clip.frames);dirty=true;</script>';
 save('replay.html',app.replace('</body>',()=>script+'</body>'));
 console.log(JSON.stringify(summary,(k,x)=>typeof x==='number'?+x.toFixed(5):x,2));

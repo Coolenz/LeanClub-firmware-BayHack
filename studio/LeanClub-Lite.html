@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f3f6fa">
-  <title>LeanClub-firmware(BayHack) · MotionLab 九轴运动工作台</title>
+  <title>LeanClub Lab · 三维运动工作台</title>
   <style>
 :root{font:14px "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:#18263c;background:#f3f6fa;--blue:#295ff5;--muted:#64738a;--line:#e1e7f0;--x:#2365f4;--y:#05a886;--z:#f07641;font-variant-numeric:tabular-nums}
 *{box-sizing:border-box}body,h1,h2,h3,p{margin:0}button,select,input{font:inherit;color:inherit}
@@ -82,7 +82,7 @@ dialog progress{display:block;margin-top:16px;width:100%;accent-color:var(--blue
 </head>
 <body>
 <header><div class="wrap top">
-  <div class="brand"><img width="38" height="38" alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj48cGF0aCBkPSJNMyAyNyAxMiAxMFExNCA2IDE2IDExTDIzIDI5UTI1IDM0IDI3IDI5TDM3IDExIiBzdHJva2U9IiMyOTYyRkYiIHN0cm9rZS13aWR0aD0iNS41Ii8+PHBhdGggZD0iTTExIDI5IDIxIDExUTIzIDcgMjUgMTFMMzEgMjUiIHN0cm9rZT0iIzI3QjVEQyIgc3Ryb2tlLXdpZHRoPSI0LjUiLz48Y2lyY2xlIGN4PSIzNCIgY3k9IjMwIiByPSIzIiBmaWxsPSIjMjk2MkZGIi8+PC9zdmc+Cg==">MotionLab</div>
+  <div class="brand"><img width="38" height="38" alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj48cGF0aCBkPSJNMyAyNyAxMiAxMFExNCA2IDE2IDExTDIzIDI5UTI1IDM0IDI3IDI5TDM3IDExIiBzdHJva2U9IiMyOTYyRkYiIHN0cm9rZS13aWR0aD0iNS41Ii8+PHBhdGggZD0iTTExIDI5IDIxIDExUTIzIDcgMjUgMTFMMzEgMjUiIHN0cm9rZT0iIzI3QjVEQyIgc3Ryb2tlLXdpZHRoPSI0LjUiLz48Y2lyY2xlIGN4PSIzNCIgY3k9IjMwIiByPSIzIiBmaWxsPSIjMjk2MkZGIi8+PC9zdmc+Cg==">LeanClub Lab</div>
   <span class="descriptor">九轴运动工作台</span>
   <div class="right actions">
     <span id="status"><b class="led"></b><span id="statusText">设备未连接</span></span>
@@ -162,13 +162,13 @@ dialog progress{display:block;margin-top:16px;width:100%;accent-color:var(--blue
   <section id="explain" hidden>
     <h3>位移轨迹</h3><p>首帧即可开始记录，无需静置。页面用四元数把加速度转到世界坐标系，扣除重力后积分得到短时相对位移。丢帧时保留轨迹，有效数据恢复后继续。静止时速度归零，适合短动作对比，不能作为精准定位。演示曲线使用已知模拟位置。</p>
     <h3>朝向轨迹</h3><p>显示传感器局部 X 轴在单位球面上的指向变化，直接来自四元数。转动而不平移时，建议选择此视图。</p>
-    <h3>接入 ESP32-S3</h3><p>固件 1.1.3 默认 SCL 接 GPIO16，SDA 接 GPIO17，GND 共地。接线前先断电。使用 USB 原生串口或蓝牙 MotionLab-S3 连接，在「固件升级」中可核对设备实际引脚。收到数据后点击开始记录，结束后自动存入记录列表。</p>
+    <h3>接入 ESP32-S3</h3><p>固件 1.2.0 默认 SCL 接 GPIO16，SDA 接 GPIO17，GND 共地。接线前先断电。使用 USB 原生串口或蓝牙 LeanClub Lab（旧版 MotionLab-S3）连接，在「固件升级」中可核对设备实际引脚。收到数据后点击开始记录，结束后自动存入记录列表。</p>
   </section>
   <section id="firmware" hidden>
     <p id="deviceInfo"></p>
     <p>首次使用请通过原生 USB 运行项目内的「首次安装.cmd」。安装后可在这里升级，成功后设备会自动重启。</p>
     <div id="otaForm">
-      <label>应用固件（motionlab.bin）<input id="bin" type="file" accept=".bin"></label>
+      <label>应用固件（leanclub_lab.bin）<input id="bin" type="file" accept=".bin"></label>
       <div id="keyBox">
         <label>蓝牙升级密钥<input id="key" type="password" autocomplete="off" maxlength="64" placeholder="从有线连接获取，当前页临时保存"></label>
         <div class="row"><button id="getKey">用 USB 读取密钥</button><button id="copyKey">复制密钥</button><button class="plain" id="clearKey">清除</button></div>
@@ -393,6 +393,8 @@ class DeviceLink {
     const info=await this.ask('INFO','INFO MotionLab ',4500);
     const [,,version,status,sda,scl,slot,ble,mtu,...capabilities]=info.split(' ');
     this.mtu=Math.min(512,Math.max(20,Number(mtu)||20));
+    this.leanOta=capabilities.includes('LEAN_OTA');
+    this.project=capabilities.find(v=>v.startsWith('PROJECT='))?.slice(8);
     this.idempotent=type==='ble' && capabilities.includes('IDEM1');
     const block=Number(capabilities.find(v=>v.startsWith('BLOCK='))?.slice(6));
     this.blockBytes=Number.isInteger(block)&&block>0?Math.min(768,block):768;
@@ -491,7 +493,7 @@ class DeviceLink {
         if(retryable&&op==='DATA'&&Number(v.slice(4))<=offset)return;
         if(writing)reply=v;else done(resolve,v);
       },fail:e=>done(reject,e)};
-      const expired=()=>req.fail(Error('设备未响应，请确认已安装 MotionLab 固件'));
+      const expired=()=>req.fail(Error('设备未响应，请确认已安装 LeanClub Lab 固件'));
       const send=async()=>{
         writing=true;
         timer=setTimeout(expired,timeout);
@@ -513,9 +515,14 @@ class DeviceLink {
   async upgrade(bytes,secret,progress,cancel){
     const hex=data=>Array.from(new Uint8Array(data),b=>b.toString(16).padStart(2,'0')).join('');
     const size=bytes.length;
+    const project=new TextDecoder().decode(bytes.slice(80,112)).split('\0')[0];
     if(size<288 || size>0x1f0000 || bytes[0]!==0xe9 || bytes[12]!==9 || bytes[13]!==0 ||
-      new TextDecoder().decode(bytes.slice(80,90))!=='motionlab\0')
-      throw Error('请选择 ESP32-S3 的 motionlab.bin 应用固件');
+      !['motionlab','leanclub_lab'].includes(project))
+      throw Error('请选择 ESP32-S3 的 leanclub_lab.bin 应用固件');
+    if(project==='leanclub_lab'&&!this.leanOta)
+      throw Error('先升级过渡版 motionlab-bridge.bin（v1.1.4），重连后再升级 leanclub_lab.bin');
+    if(project==='motionlab'&&this.project==='leanclub_lab')
+      throw Error('此设备已迁移，请使用 leanclub_lab.bin');
     const sha=hex(await crypto.subtle.digest('SHA-256',bytes));
     let start='BEGIN '+size+' '+sha;
     if(this.type==='ble'){
@@ -917,7 +924,7 @@ $('save').onclick=()=>modal('exporter','导出记录');
 function save(ext){
   const contents=ext==='json'?JSON.stringify({format:'MotionLab-1',...clip}):'\uFEFF'+Motion.csv(clip.frames);
   const url=URL.createObjectURL(new Blob([contents],{type:ext==='json'?'application/json':'text/csv'}));
-  const a=document.createElement('a');a.href=url;a.download='MotionLab-'+(clip.simulated?'demo-':'')+(clip.id||Date.now())+'.'+ext;
+  const a=document.createElement('a');a.href=url;a.download='LeanClub-Lab-'+(clip.simulated?'demo-':'')+(clip.id||Date.now())+'.'+ext;
   a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);$('modal').close();
 }
 $('jsonOut').onclick=()=>save('json');$('csvOut').onclick=()=>save('csv');
@@ -1028,7 +1035,7 @@ $('disconnect').onclick=async()=>{
 };
 function firmwareInfo(){
   const info=link?.info;
-  $('deviceInfo').textContent=info?('MotionLab '+info.version+' · '+(link.type==='usb'?'USB':'蓝牙')+' · '+info.slot+' · SDA '+info.sda+' / SCL '+info.scl):'设备未连接，请先通过 USB 或蓝牙连接已安装固件的开发板。';
+  $('deviceInfo').textContent=info?((link.project==='leanclub_lab'?'LeanClub Lab ':'MotionLab ')+info.version+' · '+(link.type==='usb'?'USB':'蓝牙')+' · '+info.slot+' · SDA '+info.sda+' / SCL '+info.scl):'设备未连接，请先通过 USB 或蓝牙连接已安装固件的开发板。';
   $('otaForm').hidden=!info;$('getKey').hidden=link?.type!=='usb';
   $('key').readOnly=link?.type==='usb';
   $('key').placeholder=link?.type==='usb'?'仅蓝牙升级需要，USB 升级可跳过':'请粘贴 USB 读取的 64 位密钥';

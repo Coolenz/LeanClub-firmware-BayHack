@@ -1,8 +1,11 @@
-# LeanClub-firmware(BayHack)
+# LeanClub Lab
 
-ESP32-S3 九轴运动采集固件与 MotionLab 离线回放工具。用 I²C 接入亚博九轴 IMU，通过原生 USB 或 BLE 传输数据和更新应用。
+- [firmware/](firmware/) 包含 ESP32-S3 主工程、安装与升级工具、固件测试。
+- [studio/](studio/) 包含上位机、采集与回放工具、网页测试。实测数据保存在本地 studio/recordings/。
 
-无需安装网页依赖。用 Windows 桌面版 Chrome 或 Edge 打开同目录的 **MotionLab.html**。压缩包需先解压，首次安装和升级工具依赖旁边的文件。
+ESP32-S3 九轴运动采集固件与 LeanClub Lab 离线回放工具。用 I²C 接入亚博九轴 IMU，通过原生 USB 或 BLE 传输数据和更新应用。
+
+无需安装网页依赖。用 Windows 桌面版 Chrome 或 Edge 打开[轻量工作台](studio/LeanClub-Lite.html)。
 
 ## 先看演示
 
@@ -29,7 +32,7 @@ ESP32-S3 九轴运动采集固件与 MotionLab 离线回放工具。用 I²C 接
 
 从 1.1.0 起，探测应答且版本、姿态预检通过后，固件按厂商 `set_algo_type(6)` 向 `0x61` 写入单字节 `0x06`，等待 1 秒后再次探测。六轴融合使用加速度和角速度，航向角会随时间漂移。磁力计三轴依然采集、显示和导出。驱动未提供模式读回接口，`mode=sent` 仅表明写入获应答、等待结束且再次探测成功。未就绪显示 `wait`，配置过程失败显示 `failed`。配置写入间隔至少 5 秒，不修改校准值。
 
-1. 首次安装完成后关闭其他串口监视器，在网页点「USB 连接」并选择原生串口，或点「蓝牙连接」选择 MotionLab-S3。系统的蓝牙虚拟 COM 口不用于 BLE。
+1. 首次安装完成后关闭其他串口监视器，在网页点「USB 连接」并选择原生串口，或点「蓝牙连接」选择 LeanClub Lab（旧固件为 MotionLab-S3）。系统的蓝牙虚拟 COM 口不用于 BLE。
 2. 收到首帧即可开始记录，无需静置。坏帧直接丢弃，IMU 短暂报错或无数据时保留录制和轨迹，下一帧有效数据继续写入。USB 或蓝牙实际断开会保存已收到的数据。
 3. 纯旋转动作建议看「朝向轨迹」。该视图将局部 X 轴按 WXYZ 四元数旋转，显示在单位球面上的方向，箭头反映模块姿态。绕 X 轴自转主要看横滚角。
 4. 「位移轨迹」采用机体到世界坐标的四元数约定，首帧估计重力并在静止时后台微调，经过阈值、速度衰减、静止速度归零和二次积分，得到短时相对位移。传感器噪声、安装方向、磁场和融合算法都会影响结果。它会漂移，不能用于准确定位或测距。演示用预设的三维位置，实测精度需要接线后验证。
@@ -53,7 +56,7 @@ ESP32-S3 九轴运动采集固件与 MotionLab 离线回放工具。用 I²C 接
 
 ## 命令行采集
 
-关闭网页的 USB 连接，在项目根目录用装有 pyserial 的 Python 和 Node.js 24 运行 `python tools/capture.py --seconds 60`。选取多个设备之一时附加 `--port`。采集从首帧有效数据开始计时。原始帧、CSV、JSON、统计和独立回放页保存在 `recordings/`。导出失败后可用 `node tools/export_capture.js recordings/采集目录名` 重新生成。
+关闭网页的 USB 连接，在 studio/ 中用装有 pyserial 的 Python 和 Node.js 24 运行 `python tools/capture.py --seconds 60`。选取多个设备之一时附加 `--port`。采集从首帧有效数据开始计时。原始帧、CSV、JSON、统计和独立回放页保存在 `recordings/`。导出失败后可用 `node tools/export_capture.js recordings/采集目录名` 重新生成。
 
 在 `summary.json` 查看各频率段的实收速率 `rateSegments`、重复读数比例和时间间隔分布。`deviceSinceBoot` 是最近一次开机累计快照，`deviceWindow` 是首尾两次设备统计之间的增量，其时间范围可能短于整段记录。
 
@@ -63,21 +66,23 @@ ESP32-S3 九轴运动采集固件与 MotionLab 离线回放工具。用 I²C 接
 
 ## 首次安装
 
-用数据线连接开发板的 [原生 USB Serial/JTAG 口](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html)。先在网页断开 USB 连接并关闭其他串口程序。运行 **首次安装.cmd** 后将直接开始安装。这个步骤会替换原固件、写入分区表并重置 NVS 和蓝牙升级密钥。脚本通过 esptool 自动进入下载模式，写完自动复位。正常情况下无需按 RST。若原固件关闭了原生 USB 或硬件未引出此口，自动下载可能不可用。
+用数据线连接开发板的 [原生 USB Serial/JTAG 口](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html)。先在网页断开 USB 连接并关闭其他串口程序。运行 **firmware/首次安装.cmd** 后将直接开始安装。这个步骤会替换原固件、写入分区表并重置 NVS 和蓝牙升级密钥。脚本通过 esptool 自动进入下载模式，写完自动复位。正常情况下无需按 RST。若原固件关闭了原生 USB 或硬件未引出此口，自动下载可能不可用。
 
 安装器核对芯片型号、保护状态和 Flash 容量后直接写入，默认不备份。如果需要保留原固件，执行 `首次安装.cmd --backup`，整片 Flash 将保存到 `%LOCALAPPDATA%\MotionLab\backups`。备份可能包含旧配置和密钥，请保密。多块板同时连接时可用 `--port` 指定端口。脚本优先使用 ESP-IDF 5.5 环境，其他环境需在 Python 3.11 中安装 esptool 4.x 和 pyserial。
 
 ## 以后升级
 
-- **有线优先**。在网页 USB 连接后打开「固件升级」，选择 `release/motionlab.bin`，点击「开始升级」。也可以先断开网页串口，再双击 **有线升级.cmd** 或将新的应用 bin 拖放到这个脚本上。
+每次 OTA 前按 [发布流程](AGENTS.md) 推送并核对 GitHub 上的 main 和版本标签。v1.1.3 及更早的 motionlab 设备先安装 v1.1.4 过渡镜像 firmware/release/motionlab-bridge.bin，重连核对版本后再安装 v1.2.0 的 leanclub_lab.bin。过渡镜像可由 Git 标签 v1.1.4 的 motionlab.bin 构建后改名获得。已迁移设备直接使用 leanclub_lab.bin。
+
+- **有线优先**。在网页 USB 连接后打开「固件升级」，选择 `firmware/release/leanclub_lab.bin`，点击「开始升级」。也可以先断开网页串口，再双击 **firmware/有线升级.cmd** 或将新的应用 bin 拖放到这个脚本上。
 - **蓝牙升级**。第一次先 USB 连接，在「固件升级」中「用 USB 读取密钥」。需要跨会话使用时可复制后妥善保存。关掉对话框，断开 USB，保持板子供电，切换为蓝牙。再次打开升级页面，使用同一页保留的密钥或粘贴已保存的 64 位十六进制密钥，选择应用 bin。普通蓝牙数据采集无需密钥。密钥不写入网页存储。
-- 升级时保持供电和连接。固件只接受 ESP32-S3 的 motionlab 应用镜像。成功后板子自动重启，重新连接并在升级窗口核对版本与当前分区。如中途取消、断线或失败，保留当前启动分区。USB 串口仅关闭而物理连接仍在时，旧会话最多 30 秒后清理。
+- 升级时保持供电和连接。固件只接受 ESP32-S3 的同项目应用镜像，过渡版额外允许迁移至 leanclub_lab。成功后板子自动重启，重新连接并在升级窗口核对版本与当前分区。如中途取消、断线或失败，保留当前启动分区。USB 串口仅关闭而物理连接仍在时，旧会话最多 30 秒后清理。
 - [乐鑫 ESP-IDF 的 OTA 接口](https://docs.espressif.com/projects/esp-idf/en/v5.5.4/esp32s3/api-reference/system/ota.html) 负责写入非运行分区、镜像校验和启动分区切换。两个应用分区各 1984 KiB，启用回滚。新镜像首次启动检查 USB、NVS 密钥、蓝牙初始化和 I²C 总线初始化，允许 IMU 缺席。升级只替换应用，分区表和引导程序变更需要重新安装。
 - USB 为受信任的本地接口。BLE 用一次性挑战和 HMAC-SHA256 校验升级授权，两条链路都校验镜像 SHA-256。遥测没有配对加密。此开发配置未启用 Secure Boot 或 Flash 加密，不能取代生产固件签名。
 
 ## 蓝牙重复请求与恢复
 
-从 1.1.3 开始，广播按协议栈同步状态、当前连接和实际广播状态启动。连接中不会再次启动广播。真实断开后恢复广播，失败时指数退避。通过 `idf.py menuconfig` 中的 MotionLab BLE 调整首次退避、最大退避和通知拥塞等待预算，默认分别为 200 ms、5 s、4 ms。通知拥塞只影响当前消息，采样任务继续工作。
+从 1.1.3 开始，广播按协议栈同步状态、当前连接和实际广播状态启动。连接中不会再次启动广播。真实断开后恢复广播，失败时指数退避。通过 `idf.py menuconfig` 中的 LeanClub Lab BLE 调整首次退避、最大退避和通知拥塞等待预算，默认分别为 200 ms、5 s、4 ms。通知拥塞只影响当前消息，采样任务继续工作。
 
 - 首次 `INFO` 默认订阅旧版。重复查询保持已协商的协议。重复 `STREAM 2` 不重置读指针，重复 `STOP` 保持停止。网页同一连接对象的重复打开请求共享一个连接过程。
 - 网页按设备上报的 ATT 有效载荷拆分写入，按 `BLOCK` 上限切分固件。仅 BLE 应答带有 `IDEM1` 时允许确认超时后重发指定整行命令。默认完整发送后等 3 秒，最多重发 2 次，可通过 DeviceLink 构造选项 `ackMs`、`retries` 调整。普通采样帧不重传。
@@ -99,9 +104,10 @@ V2 每秒发送 `S` 状态及 `T` 统计。也可发送 `STATS` 查询。除当�
 
 ## 工程与复测
 
-- `firmware/main/sensor.c` 负责 I²C。用 `idf.py menuconfig` 的 MotionLab sensor 菜单修改 SDA、SCL。默认配置见 `sdkconfig.defaults`。
+- `firmware/main/sensor.c` 负责 I²C。用 `idf.py menuconfig` 的 LeanClub Lab sensor 菜单修改 SDA、SCL。默认配置见 `sdkconfig.defaults`。
 - `firmware/main/main.c` 处理 USB、命令和 BLE 发送。`acquisition.c` 连接采样任务、定时器和独立读指针。`telemetry.c` 实现采样率判断、缓存、编码及 CRC。BLE 外设见 `link_ble.c`，升级逻辑见 `update.c`。
-- 在 ESP-IDF v5.5.4 终端进入 `firmware` 后执行 `idf.py build`。项目已指定目标 esp32s3。升级前在 CMakeLists.txt 修改 PROJECT_VER，便于检查版本。返回项目根目录执行 `python tools/package.py`，更新单文件网页、release 和压缩包。安装工具优先读取 `firmware/build`，其次读取 `release`。
-- `web/` 是原始网页。执行 `node --test tests/protocol.test.js` 测试协议和轨迹算法。ESP-IDF Python 执行 `python -B tools/test_device.py` 和 `python -B tests/test_capture.py` 测试安装器和采集导出。装有 GCC 的环境中运行 `python tests/test_sensor.py`、`python tests/test_telemetry.py` 和 `python tests/test_update.py` 测试实际 C 代码。装有 Chrome 和 Playwright 的 Python 环境运行 `python tests/viewer.py` 测试交互。
+- 在 ESP-IDF v5.5.4 终端进入 `firmware` 后执行 `idf.py build`。项目已指定目标 esp32s3。升级前在 CMakeLists.txt 修改 PROJECT_VER，便于检查版本。在 firmware/ 执行 python tools/package.py 更新 release/。安装工具优先读取 build/，其次读取 release/。
+- 在 firmware/ 运行 python -B tools/test_device.py。装有 GCC 时再运行 tests/ 下的 test_sensor.py、test_telemetry.py 和 test_update.py。
+- 在 studio/ 执行 python tools/package.py 生成 LeanClub-Lite.html。运行 node --test tests/protocol.test.js 和 python -B tests/test_capture.py 测试协议和采集导出。安装 Chrome 及 Playwright 后可运行 python tests/viewer.py 测试交互。
 - 已在 ESP32-S3 上通过原生 USB 从 1.0.1 依次升级至 1.0.2、1.0.3、1.1.0、1.1.1，自动重启后读回各版本。已实测 USB 与 BLE 同时订阅 V2 状态，开始 OTA 后暂停、取消后恢复。完整 BLE OTA 和异常回滚的覆盖来自离线测试。
 - 1.1.1 接线实测中，GPIO16 和 GPIO17 释放后各有 16/16 次高电平，IMU 地址应答正常。一次 20 秒 USB 采集收到 954 帧，100 Hz 试采后回退到 50 Hz，出现一次时间缺口。该段磁场三轴均为零，不能据此确认九轴读数正常。另一次 USB、BLE 并发测试中，590 个共有序号的帧内容完全一致，期间两次出现四元数校验失败（`stage=quat`），随后恢复。实测结果仅描述本次硬件与接线。

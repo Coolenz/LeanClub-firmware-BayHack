@@ -166,7 +166,7 @@ $('save').onclick=()=>modal('exporter','导出记录');
 function save(ext){
   const contents=ext==='json'?JSON.stringify({format:'MotionLab-1',...clip}):'\uFEFF'+Motion.csv(clip.frames);
   const url=URL.createObjectURL(new Blob([contents],{type:ext==='json'?'application/json':'text/csv'}));
-  const a=document.createElement('a');a.href=url;a.download='MotionLab-'+(clip.simulated?'demo-':'')+(clip.id||Date.now())+'.'+ext;
+  const a=document.createElement('a');a.href=url;a.download='LeanClub-Lab-'+(clip.simulated?'demo-':'')+(clip.id||Date.now())+'.'+ext;
   a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);$('modal').close();
 }
 $('jsonOut').onclick=()=>save('json');$('csvOut').onclick=()=>save('csv');
@@ -277,7 +277,7 @@ $('disconnect').onclick=async()=>{
 };
 function firmwareInfo(){
   const info=link?.info;
-  $('deviceInfo').textContent=info?('MotionLab '+info.version+' · '+(link.type==='usb'?'USB':'蓝牙')+' · '+info.slot+' · SDA '+info.sda+' / SCL '+info.scl):'设备未连接，请先通过 USB 或蓝牙连接已安装固件的开发板。';
+  $('deviceInfo').textContent=info?((link.project==='leanclub_lab'?'LeanClub Lab ':'MotionLab ')+info.version+' · '+(link.type==='usb'?'USB':'蓝牙')+' · '+info.slot+' · SDA '+info.sda+' / SCL '+info.scl):'设备未连接，请先通过 USB 或蓝牙连接已安装固件的开发板。';
   $('otaForm').hidden=!info;$('getKey').hidden=link?.type!=='usb';
   $('key').readOnly=link?.type==='usb';
   $('key').placeholder=link?.type==='usb'?'仅蓝牙升级需要，USB 升级可跳过':'请粘贴 USB 读取的 64 位密钥';

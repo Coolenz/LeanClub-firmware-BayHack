@@ -14,7 +14,7 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
-static const char name[] = "MotionLab-S3";
+static const char name[] = "LeanClub Lab";
 // NimBLE stores 70f9000N-7b93-4e9c-a237-61ff9833ab10 least significant byte first.
 #define ML_UUID(n) BLE_UUID128_INIT(0x10,0xab,0x33,0x98,0xff,0x61,0x37,0xa2, \
                                    0x9c,0x4e,0x93,0x7b,(n),0x00,0xf9,0x70)

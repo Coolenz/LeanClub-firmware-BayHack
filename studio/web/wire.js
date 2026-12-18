@@ -32,6 +32,8 @@ class DeviceLink {
     const info=await this.ask('INFO','INFO MotionLab ',4500);
     const [,,version,status,sda,scl,slot,ble,mtu,...capabilities]=info.split(' ');
     this.mtu=Math.min(512,Math.max(20,Number(mtu)||20));
+    this.leanOta=capabilities.includes('LEAN_OTA');
+    this.project=capabilities.find(v=>v.startsWith('PROJECT='))?.slice(8);
     this.idempotent=type==='ble' && capabilities.includes('IDEM1');
     const block=Number(capabilities.find(v=>v.startsWith('BLOCK='))?.slice(6));
     this.blockBytes=Number.isInteger(block)&&block>0?Math.min(768,block):768;
@@ -130,7 +132,7 @@ class DeviceLink {
         if(retryable&&op==='DATA'&&Number(v.slice(4))<=offset)return;
         if(writing)reply=v;else done(resolve,v);
       },fail:e=>done(reject,e)};
-      const expired=()=>req.fail(Error('设备未响应，请确认已安装 MotionLab 固件'));
+      const expired=()=>req.fail(Error('设备未响应，请确认已安装 LeanClub Lab 固件'));
       const send=async()=>{
         writing=true;
         timer=setTimeout(expired,timeout);
@@ -152,9 +154,14 @@ class DeviceLink {
   async upgrade(bytes,secret,progress,cancel){
     const hex=data=>Array.from(new Uint8Array(data),b=>b.toString(16).padStart(2,'0')).join('');
     const size=bytes.length;
+    const project=new TextDecoder().decode(bytes.slice(80,112)).split('\0')[0];
     if(size<288 || size>0x1f0000 || bytes[0]!==0xe9 || bytes[12]!==9 || bytes[13]!==0 ||
-      new TextDecoder().decode(bytes.slice(80,90))!=='motionlab\0')
-      throw Error('请选择 ESP32-S3 的 motionlab.bin 应用固件');
+      !['motionlab','leanclub_lab'].includes(project))
+      throw Error('请选择 ESP32-S3 的 leanclub_lab.bin 应用固件');
+    if(project==='leanclub_lab'&&!this.leanOta)
+      throw Error('先升级过渡版 motionlab-bridge.bin（v1.1.4），重连后再升级 leanclub_lab.bin');
+    if(project==='motionlab'&&this.project==='leanclub_lab')
+      throw Error('此设备已迁移，请使用 leanclub_lab.bin');
     const sha=hex(await crypto.subtle.digest('SHA-256',bytes));
     let start='BEGIN '+size+' '+sha;
     if(this.type==='ble'){

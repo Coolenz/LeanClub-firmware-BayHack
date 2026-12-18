@@ -4,7 +4,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
-MAIN = HERE.parent / "firmware/main"
+MAIN = HERE.parent / "main"
 
 with TemporaryDirectory() as folder:
     binary = Path(folder) / "telemetry_test.exe"

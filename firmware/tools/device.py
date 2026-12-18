@@ -1,4 +1,4 @@
-"""MotionLab USB installer (esptool 4.x) and application OTA client (pyserial)."""
+"""LeanClub Lab USB installer (esptool 4.x) and application OTA client (pyserial)."""
 
 import argparse
 import base64
@@ -15,7 +15,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = [ROOT / "firmware" / "build", ROOT / "release"]
+SOURCES = [ROOT / "build", ROOT / "release"]
 BACKUPS = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "MotionLab" / "backups"
 APP_OFFSET = 0x10000
 SLOT_SIZE = 0x1F0000
@@ -42,8 +42,8 @@ def validate_image(data, app):
             data[23] != 1 or hashlib.sha256(data[:-32]).digest() != data[-32:]):
         raise ValueError("ESP32-S3 镜像格式或内置 SHA-256 校验失败。")
     if app and (len(data) > SLOT_SIZE or data[32:36] != b"\x32\x54\xcd\xab" or
-                data[80:112].split(b"\x00")[0] != b"motionlab"):
-        raise ValueError("请选择分区大小以内的 MotionLab 应用镜像 motionlab.bin。")
+                data[80:112].split(b"\x00")[0] not in (b"motionlab", b"leanclub_lab")):
+        raise ValueError("请选择分区大小以内的 LeanClub Lab 应用镜像 leanclub_lab.bin 或旧版过渡镜像。")
 
 
 def load_bundle(folder):
@@ -74,7 +74,7 @@ def load_bundle(folder):
     if settings != {"flash_mode": "dio", "flash_freq": "40m", "flash_size": "4MB"}:
         raise ValueError("当前安装包要求 DIO、40 MHz 和 4 MB 分区布局。")
     if sorted(segments) != [0, 0x8000, 0xD000, APP_OFFSET]:
-        raise ValueError("烧录清单不符合 MotionLab 的双 OTA 分区布局。")
+        raise ValueError("烧录清单不符合 LeanClub Lab 的双 OTA 分区布局。")
     boot, table, ota, app = [segments[addr][1] for addr in sorted(segments)]
     validate_image(boot, False)
     validate_image(app, True)
@@ -99,7 +99,7 @@ def find_bundle():
                 return load_bundle(folder)
             except FileNotFoundError:
                 print(f"{folder} 尚未构建完整，继续查找发布包。")
-    raise FileNotFoundError("未找到完整安装包，请检查 firmware/build 或 release。")
+    raise FileNotFoundError("未找到完整安装包，请检查 firmware/build 或 firmware/release。")
 
 
 def backup(esp, size):
@@ -270,14 +270,21 @@ def exchange(link, command, expected, timeout=8):
             return line
         elif line.startswith(("ACK ", "DONE")):
             raise ValueError(f"预期 {expected}，收到 {line}。")
-    raise TimeoutError(f"等待 {expected} 超时，请检查是否已安装 MotionLab 并关闭其他串口工具。")
+    raise TimeoutError(f"等待 {expected} 超时，请检查是否已安装 LeanClub Lab 并关闭其他串口工具。")
 
 
 def upload(link, data):
     validate_image(data, True)
     digest = hashlib.sha256(data).hexdigest()
     link.reset_input_buffer()
-    print(exchange(link, "\nINFO", "INFO"))
+    info = exchange(link, "\nINFO", "INFO")
+    print(info)
+    project = data[80:112].split(bytes(1))[0]
+    caps = info.split()[9:]
+    if project == b"leanclub_lab" and "LEAN_OTA" not in caps:
+        raise ValueError("旧版设备请先升级 motionlab-bridge.bin (v1.1.4)，重连后再升级 leanclub_lab.bin。")
+    if project == b"motionlab" and "PROJECT=leanclub_lab" in caps:
+        raise ValueError("此设备已迁移，请使用 leanclub_lab.bin。")
     try:
         exchange(link, f"BEGIN {len(data)} {digest}", "ACK 0", timeout=25)
         percent = -1
@@ -306,7 +313,7 @@ def main():
     commands.add_parser("list", help="列出串口")
     setup = commands.add_parser("install", help="首次安装，默认不备份原固件")
     setup.add_argument("--backup", action="store_true", help="写入前备份并校验整片 Flash")
-    ota = commands.add_parser("usb-ota", help="通过运行中的 MotionLab 有线升级")
+    ota = commands.add_parser("usb-ota", help="通过运行中的 LeanClub Lab 有线升级")
     for sub in (setup, ota):
         sub.add_argument("--port", "-p", help="例如 COM15，默认自动检测")
     ota.add_argument("bin", type=Path, nargs="?", help="应用镜像，默认使用本机构建或发布包")

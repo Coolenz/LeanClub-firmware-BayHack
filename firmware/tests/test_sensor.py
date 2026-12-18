@@ -13,6 +13,6 @@ with TemporaryDirectory() as folder:
         (tmp/name).touch()
     binary = tmp/'sensor_test.exe'
     subprocess.run(['gcc','-std=c11','-Wall','-Wextra','-Werror',
-                    '-I',tmp,'-I',here.parent/'firmware/main',
+                    '-I',tmp,'-I',here.parent/'main',
                     here/'sensor_host.c','-o',binary,'-lm'],check=True)
     subprocess.run([binary],check=True)

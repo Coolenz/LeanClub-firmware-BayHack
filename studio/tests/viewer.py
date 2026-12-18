@@ -19,7 +19,7 @@ MOCK_USB = """
     readable:new ReadableStream({start(c){out=c}}),
     writable:new WritableStream({write(value){
       const line=new TextDecoder().decode(value).trim();
-      if(line==='INFO')push(modern?'INFO MotionLab 1.1.1 missing 17 16 ota_0 1 0 V2':'INFO MotionLab 1.0.1 missing 5 4 ota_0 1 0');
+      if(line==='INFO')push(modern?'INFO MotionLab 1.2.0 missing 17 16 ota_0 1 0 V2 PROJECT=leanclub_lab LEAN_OTA':'INFO MotionLab 1.0.1 missing 5 4 ota_0 1 0');
       if(line==='STREAM 2')push('OK 2');
       if(line==='KEY')push('KEY '+'cd'.repeat(32));
       if(line==='STOP')push('OK');
@@ -59,7 +59,7 @@ def sample(seq, corrupt=False):
 def check(page):
     errors = []
     page.on('pageerror',lambda err: errors.append(str(err)))
-    source = Path(__file__).resolve().parents[1]/'MotionLab.html'
+    source = Path(__file__).resolve().parents[1]/'LeanClub-Lite.html'
     page.goto(source.as_uri())
     def click(name):
         page.locator('#'+name).click(timeout=3000)
@@ -160,7 +160,7 @@ def check(page):
         page.set_input_files('#json',str(dst))
         wait("clip.name==='microseconds' && clip.frames[2].seq===93 && clip.quality.link.crc===1")
     click('update')
-    image=source.parent/'release/motionlab.bin'
+    image=source.parent.parent/'firmware/release/leanclub_lab.bin'
     page.set_input_files('#bin',str(image))
     click('startOTA')
     wait("link===null && !$('modal').open")

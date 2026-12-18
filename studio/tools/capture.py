@@ -14,7 +14,17 @@ import sys
 import time
 import serial
 from serial.tools.list_ports import comports
-from device import choose_port, ROOT
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def choose_port(ports, explicit):
+    if explicit:
+        matches = [p.device for p in ports if p.device.casefold() == explicit.casefold()]
+    else:
+        matches = [p.device for p in ports if (p.vid, p.pid) == (0x303A, 0x1001)]
+    if len(matches) != 1:
+        raise ValueError("请检查 USB 连接或用 --port 指定唯一串口。")
+    return matches[0]
 
 
 def decode(row, v2):

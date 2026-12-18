@@ -1,4 +1,4 @@
-menu "MotionLab sensor"
+menu "LeanClub Lab sensor"
 config MOTION_SDA
     int "SDA GPIO"
     default 17
@@ -9,7 +9,7 @@ config MOTION_SCL
     range 0 48
 endmenu
 
-menu "MotionLab BLE"
+menu "LeanClub Lab BLE"
 config MOTION_BLE_ADV_RETRY_MS
     int "Initial advertising retry delay (ms)"
     range 50 5000

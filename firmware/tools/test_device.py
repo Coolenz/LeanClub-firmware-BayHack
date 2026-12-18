@@ -60,6 +60,18 @@ class ClientTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(redirect_stdout(io.StringIO()))
 
+    def test_migration(self):
+        data = bytearray(sample_image())
+        data[80:112] = b"leanclub_lab".ljust(32, bytes(1))
+        data[-32:] = hashlib.sha256(data[:-32]).digest()
+        usb = FakeUSB()
+        with self.assertRaisesRegex(ValueError, "motionlab-bridge"):
+            device.upload(usb, bytes(data))
+        self.assertEqual(len(usb.commands), 1)
+        with patch.object(device, "exchange", return_value="INFO MotionLab 1.2.0 ready 17 16 ota_0 1 0 V2 PROJECT=leanclub_lab LEAN_OTA"):
+            with self.assertRaisesRegex(ValueError, "已迁移"):
+                device.upload(usb, sample_image())
+
     def test_selection(self):
         ports = [SimpleNamespace(device="COM6", vid=0x303A, pid=0x1001),
                  SimpleNamespace(device="COM9", vid=0x303A, pid=0x4001)]

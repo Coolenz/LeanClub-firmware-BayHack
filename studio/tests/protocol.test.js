@@ -169,7 +169,7 @@ test('demo, JSON round-trip, invalid imports and all 20 CSV columns', () => {
 
 const key = 'a3'.repeat(32); // test-only, never read from hardware
 const uuid = n=>'70f9000'+n+'-7b93-4e9c-a237-61ff9833ab10';
-const imagePath = ['../firmware/build/motionlab.bin','../release/motionlab.bin']
+const imagePath = ['../../firmware/build/leanclub_lab.bin','../../firmware/release/leanclub_lab.bin']
   .map(p=>resolve(__dirname,p)).find(existsSync);
 function fixture() {
   const bytes = Buffer.alloc(1643,0x9d);
@@ -183,7 +183,7 @@ function fixture() {
 
 // Simulate just the firmware-facing protocol. Compute and check the digest,
 // offsets and BLE proof separately, using node:crypto instead of WebCrypto.
-async function connect(t,type,{mtu=20,fault='',modern=false,idem=false}={}) {
+async function connect(t,type,{mtu=20,fault='',modern=false,idem=false,lean=false}={}) {
   const ble = type==='ble';
   const state = {commands:[],frames:[],statuses:[],lost:0,maxWrite:0,received:[],completed:false};
   let outgoing='', usb, notify, disconnected, subscribed=false, size, sha, offset, challenge, nonceIndex=0;
@@ -204,7 +204,7 @@ async function connect(t,type,{mtu=20,fault='',modern=false,idem=false}={}) {
     state.commands.push(cmd);
     switch(cmd) {
       case 'INFO':
-        return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing '+(modern?'17 16':'5 4')+' ota_0 1 '+(ble?mtu:0)+(modern?' V2':'')+(idem?' IDEM1 BLOCK=96':''));
+        return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing '+(modern?'17 16':'5 4')+' ota_0 1 '+(ble?mtu:0)+(modern?' V2':'')+(idem?' IDEM1 BLOCK=96':'')+(lean?' PROJECT=leanclub_lab LEAN_OTA':''));
       case 'STREAM':
         assert.equal(line,'STREAM 2');
         return reply('M '+packet().toString('base64')+'\nM2 '+v2+'\nOK 2\nM2 '+v2+'\nM '+packet().toString('base64'));
@@ -360,7 +360,7 @@ for(const type of ['usb','ble']) {
   });
 
   test(type+' OTA verified payload, ACK offsets and completion',async t=>{
-    const {link,state}=await connect(t,type,{mtu:244});
+    const {link,state}=await connect(t,type,{mtu:244,lean:!!imagePath});
     const bytes = imagePath ? readFileSync(imagePath) : fixture();
     t.diagnostic((imagePath || 'synthetic fixture')+' ('+bytes.length+' bytes)');
     const progress=[];
@@ -429,11 +429,19 @@ test('BLE malformed key, incorrect proof, retry with a new challenge',async t=>{
   assert.equal(state.completed,true);
 });
 
+test('new project requires bridge capability before BEGIN',async t=>{
+  const {link,state}=await connect(t,'usb');
+  const bytes=fixture();
+  bytes.write('leanclub_lab\0',80);
+  await assert.rejects(link.upgrade(bytes,key,()=>{},()=>false),/motionlab-bridge/);
+  assert.ok(!state.commands.includes('BEGIN'));
+});
+
 test('rejects truncated, wrong chip, wrong project and oversized firmware before BEGIN',async t=>{
   const {link,state}=await connect(t,'usb');
   for(const bytes of [fixture().subarray(0,287), fixture().fill(0,0,1), fixture().fill(0,12,14),
     fixture().fill(0,80,90), Buffer.concat([fixture(),Buffer.alloc(0x1f0000)])]) {
-    await assert.rejects(link.upgrade(bytes,'',()=>{},()=>false),/motionlab\.bin/);
+    await assert.rejects(link.upgrade(bytes,'',()=>{},()=>false),/leanclub_lab\.bin/);
   }
   assert.deepEqual(state.commands,['INFO']);
 });

@@ -10,9 +10,9 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-MAIN = HERE.parent / "firmware/main"
-IMAGE = next(p for p in (MAIN.parent / "build/motionlab.bin",
-                         HERE.parent / "release/motionlab.bin") if p.is_file()).read_bytes()
+MAIN = HERE.parent / "main"
+IMAGE = next(p for p in (MAIN.parent / "build/leanclub_lab.bin",
+                         HERE.parent / "release/leanclub_lab.bin") if p.is_file()).read_bytes()
 DIGEST = hashlib.sha256(IMAGE).hexdigest()
 BEGIN = f"BEGIN {len(IMAGE)} {DIGEST}"
 
