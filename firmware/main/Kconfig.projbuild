@@ -8,3 +8,18 @@ config MOTION_SCL
     default 16
     range 0 48
 endmenu
+
+menu "MotionLab BLE"
+config MOTION_BLE_ADV_RETRY_MS
+    int "Initial advertising retry delay (ms)"
+    range 50 5000
+    default 200
+config MOTION_BLE_ADV_MAX_MS
+    int "Maximum advertising retry delay (ms)"
+    range 5000 60000
+    default 5000
+config MOTION_BLE_TX_BUDGET_MS
+    int "Notification congestion retry budget per line (ms)"
+    range 0 50
+    default 4
+endmenu

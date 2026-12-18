@@ -183,7 +183,7 @@ function fixture() {
 
 // Simulate just the firmware-facing protocol. Compute and check the digest,
 // offsets and BLE proof separately, using node:crypto instead of WebCrypto.
-async function connect(t,type,{mtu=20,fault='',modern=false}={}) {
+async function connect(t,type,{mtu=20,fault='',modern=false,idem=false}={}) {
   const ble = type==='ble';
   const state = {commands:[],frames:[],statuses:[],lost:0,maxWrite:0,received:[],completed:false};
   let outgoing='', usb, notify, disconnected, subscribed=false, size, sha, offset, challenge, nonceIndex=0;
@@ -204,7 +204,7 @@ async function connect(t,type,{mtu=20,fault='',modern=false}={}) {
     state.commands.push(cmd);
     switch(cmd) {
       case 'INFO':
-        return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing '+(modern?'17 16':'5 4')+' ota_0 1 '+(ble?mtu:0)+(modern?' V2':''));
+        return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing '+(modern?'17 16':'5 4')+' ota_0 1 '+(ble?mtu:0)+(modern?' V2':'')+(idem?' IDEM1 BLOCK=96':''));
       case 'STREAM':
         assert.equal(line,'STREAM 2');
         return reply('M '+packet().toString('base64')+'\nM2 '+v2+'\nOK 2\nM2 '+v2+'\nM '+packet().toString('base64'));
@@ -227,12 +227,18 @@ async function connect(t,type,{mtu=20,fault='',modern=false}={}) {
         return reply('ACK 0');
       }
       case 'DATA': {
+        if(state.dropped===line){
+          assert.equal(state.received.length,1);
+          return reply('ACK '+offset);
+        }
         assert.equal(a,String(offset));
         const part = Buffer.from(b,'base64');
         assert.equal(part.toString('base64'),b);
         assert.ok(part.length>0 && part.length<=768);
         offset+=part.length;
         state.received.push(part);
+        if(fault==='lostAck'&&!state.dropped){state.dropped=line;return}
+        if(fault==='lostAck') reply('ACK '+a); // old duplicate while waiting
         if(fault==='offset') return reply('ACK '+(offset+1));
         if(fault==='write') return reply('ERR write');
         return reply('ACK '+offset);
@@ -297,6 +303,33 @@ async function connect(t,type,{mtu=20,fault='',modern=false}={}) {
   assert.deepEqual(state.statuses,['missing']);
   return {link,state,reply,drop:()=>ble?device.gatt.disconnect():usb.close()};
 }
+
+test('BLE duplicate open, negotiated block size, lost ACK and late duplicate',async t=>{
+  const {link,state}=await connect(t,'ble',{mtu:37,modern:true,idem:true,fault:'lostAck'});
+  const before=state.commands.slice();
+  await Promise.all([link.open('ble'),link.open('ble')]);
+  assert.deepEqual(state.commands,before);
+  link.retry.ackMs=15;
+  const bytes=fixture();
+  await link.upgrade(bytes,key,()=>{},()=>false);
+  assert.equal(state.received[0].length,96);
+  assert.equal(state.commands.filter(c=>c==='DATA').length,state.received.length+1);
+  assert.equal(state.commands.filter(c=>c==='END').length,1);
+  assert.deepEqual(Buffer.concat(state.received),bytes);
+  assert.ok(state.completed);
+});
+
+test('BLE retry budget applies only to advertised safe commands',async()=>{
+  const link=new DeviceLink();
+  const writes=[];
+  link.write=async line=>writes.push(line);
+  link.retry={ackMs:5,retries:1};
+  await assert.rejects(link.ask('STREAM 2','OK 2',10),/未响应/);
+  link.idempotent=true;
+  await assert.rejects(link.ask('STREAM 2','OK 2',10),/未响应/);
+  await assert.rejects(link.ask('END','DONE',10),/未响应/);
+  assert.deepEqual(writes.map(x=>x.trim()),['STREAM 2','STREAM 2','STREAM 2','END']);
+});
 
 for(const type of ['usb','ble']) {
   test(type+' V2 handshake switches only after OK, handles split packets and status lines',async t=>{

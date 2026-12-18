@@ -33,11 +33,13 @@ static struct {
     size_t offset;
     int64_t deadline;
     app_prefix_t prefix;
-    uint8_t expected[32];
+    uint8_t expected[32], proof[32];
+    size_t last_offset;
+    char last_block[4 * ((UPDATE_BLOCK_BYTES + 2) / 3) + 1];
     mbedtls_sha256_context sha;
 } transfer;
 
-static uint8_t chunk[768];
+static uint8_t chunk[UPDATE_BLOCK_BYTES];
 static uint8_t device_key[32];
 static bool key_ready;
 static char nonce[33];
@@ -156,6 +158,7 @@ static const char *begin_update(bool ble, char **args)
     if (!parse_hash(args[2], transfer.expected)) return "sha256";
     if (ble && !authenticated(args[1], args[2], args[3])) return "auth";
     nonce_deadline = 0;
+    if (ble) parse_hash(args[3], transfer.proof);
     transfer.target = target;
     transfer.total = size;
     transfer.ble = ble;
@@ -186,7 +189,7 @@ static const char *write_chunk(const char *offset_text, const char *encoded)
     size_t offset, length = 0;
     if (!parse_decimal(offset_text, &offset) || offset != transfer.offset) return "offset";
     size_t chars = strlen(encoded);
-    if (chars > 1024 || chars % 4 || strpbrk(encoded, "\r\n\t") ||
+    if (chars >= sizeof(transfer.last_block) || chars % 4 || strpbrk(encoded, "\r\n\t") ||
         mbedtls_base64_decode(chunk, sizeof(chunk), &length,
                               (const unsigned char *)encoded, chars) != 0 ||
         !length) return "base64";
@@ -205,6 +208,10 @@ static const char *write_chunk(const char *offset_text, const char *encoded)
     }
     if (length > used &&
         esp_ota_write(transfer.handle, chunk + used, length - used) != ESP_OK) return "write";
+    if (transfer.ble) {
+        transfer.last_offset = offset;
+        memcpy(transfer.last_block, encoded, chars + 1);
+    }
     transfer.offset += length;
     return NULL;
 }
@@ -262,13 +269,39 @@ bool update_command(bool ble, char *line, char *response, size_t capacity)
         if (!key_ready) {
             snprintf(response, capacity, "ERR key");
         } else {
-            uint8_t random[16];
-            esp_fill_random(random, sizeof(random));
-            encode_hex(random, sizeof(random), nonce);
-            nonce_deadline = esp_timer_get_time() + TIMEOUT_US;
+            if (esp_timer_get_time() >= nonce_deadline) {
+                uint8_t random[16];
+                esp_fill_random(random, sizeof(random));
+                encode_hex(random, sizeof(random), nonce);
+                nonce_deadline = esp_timer_get_time() + TIMEOUT_US;
+            }
             snprintf(response, capacity, "CHALLENGE %s", nonce);
         }
         return false;
+    }
+    // BLE uses stop-and-wait. Only the authenticated, active connection can
+    // repeat its BEGIN or the last acknowledged DATA. Never renew a lease
+    // on replay. A disconnect clears this entire cache with the transfer.
+    if (ble && update_busy() && count == 4 && !strcmp(cmd, "BEGIN")) {
+        size_t total;
+        uint8_t hash[32], proof[32];
+        bool same = parse_decimal(args[1], &total) && total == transfer.total &&
+                    parse_hash(args[2], hash) && parse_hash(args[3], proof) &&
+                    !mbedtls_ct_memcmp(hash, transfer.expected, sizeof(hash)) &&
+                    !mbedtls_ct_memcmp(proof, transfer.proof, sizeof(proof));
+        if (same) snprintf(response, capacity, "ACK %zu", transfer.offset);
+        else snprintf(response, capacity, "ERR busy");
+        return false;
+    }
+    if (ble && update_busy() && count == 3 && !strcmp(cmd, "DATA")) {
+        size_t offset;
+        if (!parse_decimal(args[1], &offset) || offset != transfer.offset) {
+            if (transfer.offset && parse_decimal(args[1], &offset) &&
+                offset == transfer.last_offset && !strcmp(args[2], transfer.last_block))
+                snprintf(response, capacity, "ACK %zu", transfer.offset);
+            else snprintf(response, capacity, "ERR offset");
+            return false;
+        }
     }
     if (!update_busy() && count == (ble ? 4 : 3) && !strcmp(cmd, "BEGIN")) {
         err = begin_update(ble, args);

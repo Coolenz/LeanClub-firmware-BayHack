@@ -133,6 +133,24 @@ def exercise(d):
         d.send(cmd, reply)
         assert not d.open and not d.busy
 
+    challenge = d.send("CHALLENGE", ble=True)
+    assert challenge == d.send("CHALLENGE", ble=True)
+    retry = signed()
+    d.send(retry, "ACK 0", True)
+    d.send(retry, "ACK 0", True)
+    d.packet(0, IMAGE[:512], ble=True)
+    d.send(retry, "ACK 512", True)
+    d.send(BEGIN + " " + "0"*64, "ERR busy", True)
+    d.packet(0, IMAGE[:512], ble=True)
+    d.packet(0, b"x"*512, "ERR offset", True)
+    d.packet(513, IMAGE[512:768], "ERR offset", True)
+    assert d.busy and d.open and d.slot == IMAGE[:512]
+    d.packet(512, IMAGE[512:768], ble=True)
+    assert d.slot == IMAGE[:768]
+    d.send("lost_ble")
+    d.send(retry, "ERR auth", True)
+    assert not d.busy
+    print("PASS   duplicate BEGIN/DATA, conflicting replay, stale proof, no double write")
     for ble in (True, False):
         d.send(signed() if ble else BEGIN, "ACK 0", ble)
         d.packet(0, IMAGE[:768], ble=ble)
@@ -158,6 +176,8 @@ def exercise(d):
         request = signed() if ble else BEGIN
         d.send(request, "ACK 0", ble)
         d.packet(0, IMAGE[:1], ble=ble)
+        if ble:
+            d.packet(0, IMAGE[:1], ble=True)
         d.packet(1, IMAGE[1:287], ble=ble)
         assert not d.open  # descriptor straddles three writes
         for offset in range(287, len(IMAGE), 768):

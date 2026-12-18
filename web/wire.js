@@ -1,8 +1,14 @@
 class DeviceLink {
-  constructor(onFrame,onStatus,onLost,onReject,onStats) {
+  constructor(onFrame,onStatus,onLost,onReject,onStats,{ackMs=3000,retries=2}={}) {
+    this.retry={ackMs,retries};
     Object.assign(this,{onFrame,onStatus,onLost,onReject,onStats,partial:'',mtu:20,encoder:new TextEncoder(),decoder:new TextDecoder()});
   }
-  async open(type){
+  open(type){
+    if(this.closed) return Promise.reject(Error('连接已断开'));
+    if(this.opening&&this.type!==type) return Promise.reject(Error('当前连接正在使用另一种传输方式'));
+    return this.opening??=this.openTransport(type);
+  }
+  async openTransport(type){
     this.type=type;
     if(type==='usb'){
       if(!navigator.serial) throw Error('请在电脑的 Chrome 或 Edge 中通过本地页面使用 USB');
@@ -24,9 +30,12 @@ class DeviceLink {
     }
     await this.write('\n');
     const info=await this.ask('INFO','INFO MotionLab ',4500);
-    const [,,version,status,sda,scl,slot,ble,mtu,cap]=info.split(' ');
-    this.mtu=Math.min(244,Math.max(20,Number(mtu)||20));
-    if(cap==='V2') await this.ask('STREAM 2','OK 2');
+    const [,,version,status,sda,scl,slot,ble,mtu,...capabilities]=info.split(' ');
+    this.mtu=Math.min(512,Math.max(20,Number(mtu)||20));
+    this.idempotent=type==='ble' && capabilities.includes('IDEM1');
+    const block=Number(capabilities.find(v=>v.startsWith('BLOCK='))?.slice(6));
+    this.blockBytes=Number.isInteger(block)&&block>0?Math.min(768,block):768;
+    if(capabilities.includes('V2')) await this.ask('STREAM 2','OK 2');
     this.info={version,status,sda,scl,slot,ble:ble==='1'};
     return this.info;
   }
@@ -94,7 +103,7 @@ class DeviceLink {
       else if(this.wait && line.startsWith(this.wait.prefix)){
         // Commit the negotiated format before processing the next line, even
         // when INFO, OK and samples share a USB read or BLE notification.
-        if(this.wait.prefix==='INFO MotionLab '&&line.split(' ')[9]!=='V2') this.protocol=1;
+        if(this.wait.prefix==='INFO MotionLab '&&!line.split(' ').slice(9).includes('V2')) this.protocol=1;
         if(this.wait.prefix==='OK 2'){
           if(line!=='OK 2') continue;
           this.protocol=2;
@@ -111,10 +120,33 @@ class DeviceLink {
   ask(cmd,prefix,timeout=10000){
     if(this.wait || this.closed) return Promise.reject(Error('设备忙或已断开'));
     return new Promise((resolve,reject)=>{
+      const op=cmd.split(' ')[0];
+      const retryable=this.idempotent&&['CHALLENGE','BEGIN','DATA','STREAM','STOP'].includes(op);
+      const offset=op==='DATA'?Number(cmd.split(' ')[1]):-1;
+      let remaining=retryable?this.retry.retries:0,timer,writing=false,reply;
       const done=(fn,v)=>{if(this.wait!==req)return;this.wait=null;clearTimeout(timer);fn(v)};
-      const req=this.wait={prefix,ok:v=>done(resolve,v),fail:e=>done(reject,e)};
-      const timer=setTimeout(()=>req.fail(Error('设备未响应，请确认已安装 MotionLab 固件')),timeout);
-      this.write(cmd+'\n').catch(req.fail);
+      const req=this.wait={prefix,ok:v=>{
+        // A late duplicate ACK from the last block cannot advance this one.
+        if(retryable&&op==='DATA'&&Number(v.slice(4))<=offset)return;
+        if(writing)reply=v;else done(resolve,v);
+      },fail:e=>done(reject,e)};
+      const expired=()=>req.fail(Error('设备未响应，请确认已安装 MotionLab 固件'));
+      const send=async()=>{
+        writing=true;
+        timer=setTimeout(expired,timeout);
+        try{await this.write(cmd+'\n')}catch(e){req.fail(e);return}
+        if(this.wait!==req)return;
+        clearTimeout(timer);
+        writing=false;
+        if(reply!==undefined){done(resolve,reply);return}
+        // Only retransmit a complete command, never a single GATT fragment.
+        timer=setTimeout(()=>{
+          if(remaining>0 && !this.closed){
+            remaining--; this.partial=''; send();
+          }else expired();
+        },retryable?this.retry.ackMs:timeout);
+      };
+      send();
     });
   }
   async upgrade(bytes,secret,progress,cancel){
@@ -145,7 +177,7 @@ class DeviceLink {
       if(initial!=='ACK 0') throw Error('起始偏移不匹配');
       for(let i=0;i<size;){
         if(cancel()) throw Error('升级已取消，保留当前固件');
-        const part=bytes.subarray(i,i+768);
+        const part=bytes.subarray(i,i+this.blockBytes);
         const ack=await this.ask('DATA '+i+' '+btoa(String.fromCharCode(...part)),'ACK ');
         i+=part.length;
         if(ack!=='ACK '+i) throw Error('写入偏移不匹配');

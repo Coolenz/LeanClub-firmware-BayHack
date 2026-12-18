@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include "esp_err.h"
 
+#define UPDATE_BLOCK_BYTES 768
+
 // Call from one task only. Initialize after NVS and enabling BLE entropy.
 // If NVS fails, the wired update path still works.
 esp_err_t update_init(void);

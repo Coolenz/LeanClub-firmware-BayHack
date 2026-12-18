@@ -61,6 +61,7 @@ static bool send_line(bool ble, const char *s, bool important)
 
 static void subscribe(bool ble, uint8_t version)
 {
+    if (inputs[ble].streaming == version) return;
     inputs[ble].streaming = version;
     inputs[ble].next_status = 0;
     acquisition_subscribe(ble, version);
@@ -80,11 +81,11 @@ static void command(bool ble, char *line)
     char response[240] = {0};
     bool restart = false;
     if (!strcmp(line, "INFO")) {
-        snprintf(response, sizeof(response), "INFO MotionLab %s %s %d %d %s %d %u V2",
+        snprintf(response, sizeof(response), "INFO MotionLab %s %s %d %d %s %d %u V2%s BLOCK=%u",
                  esp_app_get_description()->version, acquisition_status(), CONFIG_MOTION_SDA,
                  CONFIG_MOTION_SCL, esp_ota_get_running_partition()->label, ble_ok,
-                 ble ? link_ble_payload() : 0U);
-        subscribe(ble, MOTION_V1);
+                 ble ? link_ble_payload() : 0U, ble ? " IDEM1" : "", (unsigned)UPDATE_BLOCK_BYTES);
+        if (!inputs[ble].streaming) subscribe(ble, MOTION_V1);
     } else if (!strcmp(line, "STREAM 2") && !update_busy()) {
         subscribe(ble, MOTION_V2);
         strcpy(response, "OK 2");
