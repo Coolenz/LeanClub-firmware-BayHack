@@ -1,0 +1,13 @@
+firmware/build/
+firmware/sdkconfig*
+!firmware/sdkconfig.defaults
+backups/
+__pycache__/
+*.log
+recordings/
+release/
+*.zip
+.env*
+*.key
+*.pem
+*.bin

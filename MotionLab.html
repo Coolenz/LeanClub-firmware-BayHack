@@ -1,0 +1,948 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f3f6fa">
+  <title>MotionLab · 九轴运动工作台</title>
+  <style>
+:root{font:14px "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:#18263c;background:#f3f6fa;--blue:#295ff5;--muted:#64738a;--line:#e1e7f0;--x:#2365f4;--y:#05a886;--z:#f07641;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}body,h1,h2,h3,p{margin:0}button,select,input{font:inherit;color:inherit}
+button,select,.row,.actions,.top,.brand,#status,.hz,.hint,.tag,.choice{display:flex;align-items:center}
+[hidden]{display:none!important}button,select{border:1px solid #dce3ed;background:white;height:38px;border-radius:9px;cursor:pointer;justify-content:center;padding:0 14px;gap:7px;font-weight:500;white-space:nowrap;transition:background .14s,color .14s}
+button:hover:not(:disabled),select:hover:not(:disabled){background:#f4f7fe;color:#1c58ec}button:active:not(:disabled){transform:translateY(1px)}
+button.primary{background:var(--blue);color:white;border-color:transparent}button.primary:hover:not(:disabled){background:#1149da;color:white}
+button:disabled,select:disabled,input:disabled{opacity:.42;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #89b3ff;outline-offset:2px}
+button.plain{border-color:transparent;background:none;padding:0 8px}
+button.icon{width:36px;padding:0;height:36px;flex-shrink:0;color:#4c6079}i,svg{display:block}i{flex:none}svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.wrap{width:min(1520px,94%);margin:auto}.right{margin-left:auto}.row{gap:10px}
+header{background:white;border-bottom:1px solid var(--line)}
+.top{height:76px;gap:20px}.brand{gap:9px;font-size:25px;font-weight:700;letter-spacing:-1px;color:#152440}.descriptor{padding-left:20px;border-left:1px solid var(--line);color:#54667d}
+.actions{gap:10px}#status{font-size:13px;color:#66758a;gap:9px;margin-right:12px}.led{width:7px;height:7px;background:#98a7ba;border-radius:100%;box-shadow:0 0 0 4px #f1f4f8}
+#status.ready .led{background:#06b78c;box-shadow:0 0 0 4px #ddf8f1}#status.wait .led{background:#e59c1a;box-shadow:0 0 0 4px #fff5df}
+main{padding:clamp(16px,2.8vh,34px) 0 14px}.workspace{display:grid;grid-template-columns:minmax(0,1fr) clamp(334px,27vw,418px);gap:18px}
+.panel{background:white;border-radius:17px;border:1px solid #e0e6ef;box-shadow:0 3px 9px #21375c04,0 1px 2px #21375c03}
+h1,h2{font-size:18px;font-weight:650;letter-spacing:-.4px}.scene{position:relative;display:flex;min-height:clamp(484px,calc(100dvh - 329px),840px);flex-direction:column;overflow:hidden;background:linear-gradient(#fff 4%,#f9fbff 65%,#f5f9ff)}
+.scenehead,.foot{padding:0 23px;z-index:1}.scenehead{height:72px;gap:12px}
+.tag{font-size:12px;padding:4px 9px;line-height:1.25;color:#4566b9;border-radius:6px;background:#edf3ff}
+.switch{display:flex;gap:3px;background:#eff3f8;border-radius:9px;padding:3px}.switch button{font-size:13px;color:#576780;height:29px;border-radius:6px;min-width:53px;padding:0 10px;border:0;background:none}
+.switch .selected{background:white;box-shadow:0 1px 4px #1d37641c;color:var(--blue);font-weight:600}
+#stage{position:relative;flex:1}#path{position:absolute;inset:0;touch-action:none;cursor:grab;width:100%;height:100%}#path:active{cursor:grabbing}
+.coordinates{position:absolute;left:24px;top:2px;display:flex;gap:14px;pointer-events:none;font:13px 'Segoe UI',sans-serif;color:#56687e;font-variant-numeric:tabular-nums}
+.coordinates b,.axis b{font-weight:600;margin-right:5px}.x{color:var(--x)}.y{color:var(--y)}.z{color:var(--z)}
+.tools{position:absolute;right:21px;bottom:16px;border:1px solid #dce3f0;border-radius:10px;box-shadow:0 2px 5px #4668a30a;overflow:hidden}
+.tools button{width:36px;height:36px;color:#51647b;padding:0;border:none;border-radius:0}.tools button+button{border-top:1px solid var(--line)}
+.foot{gap:3px;height:54px;color:var(--muted);background:#ffffff8c;border-top:1px solid #e6ebf5}.choice{gap:5px;color:#344d6a}
+.choice select{border:0;background:transparent;padding:0 4px;height:30px;font-size:13px}.hint{gap:6px;font-size:12px}.hint svg,.foot button svg{width:16px;height:16px}
+#notice{position:absolute;top:48%;left:50%;transform:translate(-50%,-50%);background:#fffffff0;box-shadow:0 6px 24px #15326f0c;border-radius:10px;max-width:88%;padding:14px 20px;color:#495b75;text-align:center;line-height:1.8;pointer-events:none}
+.expanded{position:fixed;inset:12px;z-index:3;box-shadow:0 0 0 30px #1f2c4950}
+.readout{padding:0 22px;display:flex;flex-direction:column;min-width:0}
+.datahead{height:68px}.hz{color:#65778f;font-size:13px;gap:6px}.hz svg{color:#05ae8f}
+#attitude{display:grid;grid-template-columns:repeat(3,1fr);margin:2px 0 17px;gap:8px}#attitude>div{text-align:center;border-radius:10px;padding:12px 2px 11px;background:#f0f5ff}
+#attitude>div:nth-child(2){background:#eaf9f5}#attitude>div:nth-child(3){background:#fff4ed}
+#attitude span{display:block;font-size:12px;margin-bottom:5px}#attitude strong{font-size:clamp(17px,1.54vw,25px);letter-spacing:-.7px;line-height:1.15;font-weight:600}
+#graphs{display:grid;grid-template-rows:repeat(3,1fr);flex:1}
+.graph{display:flex;flex-direction:column;gap:7px;border-top:1px solid #ebeff5;padding:clamp(9px,1.6vh,18px) 0;min-height:107px}
+.graph .row{gap:8px;justify-content:space-between}.graph h3{color:#324056;font-weight:600;font-size:14px}.graph small{font-weight:400;color:#79889b;margin-left:5px;font-size:12px}
+.axis{display:flex;gap:12px;font-size:12px;font-variant-numeric:tabular-nums;color:#455367}.axis span{white-space:nowrap}.axis b{margin-right:3px}
+.plot{width:100%;flex:1;position:relative}.plot canvas{width:100%;height:100%;position:absolute}
+.player{margin-top:18px;padding:0 22px}.commands{min-height:67px;border-bottom:1px solid #ebeff5}
+#record{height:36px;gap:8px;color:#dd384e;background:#fff3f4;border:1px solid #ffdce0;font-weight:600}
+#record:hover:not(:disabled){background:#ffe5e9}.recordDot{background:#f3485a;width:10px;height:10px;border-radius:50%}#record.active .recordDot{border-radius:2px}
+.divider{height:20px;border-right:1px solid var(--line);margin:0 4px}
+.commands .plain{color:#44546b}.commands button svg{width:17px;height:17px}#clips{min-width:0}#clipName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#clips i:last-child svg{width:14px}.files{gap:6px}
+.transport{min-height:88px;gap:22px}.playbuttons{gap:10px}.playbuttons svg{height:20px;width:20px}
+#loop[aria-pressed=true]{background:#ebf1ff;color:var(--blue)}
+#play{width:44px;height:44px;border-radius:100%;color:white;box-shadow:0 3px 7px #2254f51c}
+.scrub{flex:1;min-width:80px;position:relative;margin:0 4px;height:43px}
+#seek{-webkit-appearance:none;appearance:none;height:6px;display:block;width:100%;margin:9px 0 6px;border-radius:4px;background:linear-gradient(to right,var(--blue) var(--percent),#e4ebf5 var(--percent));cursor:pointer}
+#seek::-webkit-slider-thumb{appearance:none;width:15px;height:15px;background:var(--blue);border:2px solid white;box-shadow:0 0 0 1px #295ff5,0 1px 5px #1235ab55;border-radius:50%}
+#ticks{display:flex;justify-content:space-between;font-size:11px;color:#75859c}
+.time{color:#77869c;font:14px 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}.time strong{color:#182942;font-weight:600}.time span:first-of-type{margin:0 2px;color:#a0aec1}
+#speed{height:34px;padding:0 8px;width:76px;color:#35475e;font-size:13px}
+footer{font-size:12px;color:#6f8098;margin-top:13px;line-height:1.6;padding:0 4px}#count{white-space:nowrap}
+dialog{width:min(450px,94vw);border:0;padding:22px 25px 26px;border-radius:16px;color:#24344a;box-shadow:0 20px 80px #10244326}
+dialog::backdrop{background:#172f5744;backdrop-filter:blur(3px)}dialog p,dialog h3{margin:14px 0;line-height:1.75}dialog h3{font-size:14px}dialog p{font-size:13px;color:var(--muted)}
+dialog label{font-weight:600;font-size:13px;display:block;margin:14px 0}dialog input{display:block;width:100%;padding:9px;border:1px solid #dde3ec;border-radius:8px;margin-top:8px;font-weight:400}
+dialog progress{display:block;margin-top:16px;width:100%;accent-color:var(--blue)}
+#entries{max-height:50vh;overflow:auto}#entries .row{border-top:1px solid #e7edf5;padding:6px 0}#entries button:first-child{flex:1;justify-content:start;white-space:normal;height:auto;padding:10px;text-align:left}#entries .row span{font-size:12px;color:var(--muted)}
+#toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);background:#182941;color:white;box-shadow:0 5px 25px #16366a26;border-radius:10px;padding:12px 20px;z-index:5;width:max-content;max-width:90vw}
+@media(max-height:820px) and (min-width:901px){.top{height:64px}main{padding-top:14px}.scene{min-height:max(442px,calc(100dvh - 263px))}.datahead,.scenehead{height:58px}.player{margin-top:13px}.commands{min-height:55px}.transport{min-height:71px}.graph{min-height:96px;padding:8px 0}#attitude{margin-bottom:10px}#attitude>div{padding:7px 0}.foot{height:44px}footer{margin-top:7px}}
+@media(max-width:1100px){.wrap{width:96%}.scenehead,.foot{padding:0 16px}.readout{padding:0 15px}.workspace{gap:12px;grid-template-columns:minmax(0,1fr) 322px}.descriptor{display:none}.transport{gap:12px}.axis{gap:9px}}
+@media(max-width:900px){.workspace{grid-template-columns:100%}.scene{min-height:470px}.scene.expanded{min-height:0}.readout{display:grid;grid-template-columns:1fr 1.2fr;gap:0 20px}.datahead{height:auto}#attitude{margin:12px 0}#graphs{grid-column:1/-1;display:grid;grid-template:1fr / repeat(3,1fr);gap:16px}.graph{height:148px}.graph .row{align-items:start;flex-direction:column}.top{gap:10px}.brand{font-size:22px}.actions{gap:6px}.actions button{padding:0 9px;font-size:13px}#status{margin-right:5px}.playbuttons{gap:2px}.player{padding:0 12px}}
+@media(max-width:720px){.wrap{width:94%}.top{height:auto;padding:12px 0;flex-wrap:wrap}.brand img{width:30px;height:30px}.actions{width:100%;gap:8px}.actions button{flex:1}#status{position:absolute;right:3%;top:19px}.scene{min-height:400px}.scenehead{gap:6px;height:58px;padding:0 12px}h1,h2{font-size:16px}.scenehead .tag{font-size:11px;padding:4px 6px}.switch button{min-width:34px;padding:0 5px;font-size:12px}.tools{right:10px;bottom:8px}.tools button{width:30px;height:31px}.coordinates{font-size:11px;gap:9px;left:14px}.foot{height:43px;padding:0 10px}.hint{font-size:11px}main{padding-top:12px}.readout{display:flex}.datahead{height:47px}#attitude{margin:0 0 10px}#graphs{display:block}.graph{height:114px}.graph .row{flex-direction:row;align-items:center}.transport{flex-wrap:wrap;gap:8px 6px;padding:12px 0}.scrub{order:-1;flex-basis:100%}.time{margin-left:auto;font-size:12px}#speed{width:63px;padding:0 3px}.commands{gap:2px;flex-wrap:wrap;min-height:54px;padding:6px 0}.commands button{font-size:12px;padding:0 6px}.files{gap:0}.divider{display:none}#clips{max-width:40%}#clips i:first-child{display:none}.files button{gap:3px}.player{margin-top:12px}.playbuttons .icon{width:32px}#play{width:39px;height:39px}.panel{border-radius:13px}.expanded{inset:4px}.scene.expanded{min-height:0}.hint i{display:none}footer{align-items:start!important}}
+@media(max-width:420px){.files button{font-size:0;gap:0}.files button svg{width:18px}#clips{max-width:43%}.commands{gap:0}.axis{gap:7px;font-size:11px}.hint{font-size:0}.hint:after{content:'单指拖动旋转';font-size:11px}.readout{padding:0 12px}#count{display:none}.top .actions button{font-size:12px}.tools button{width:26px}.switch button{min-width:30px}#full{width:29px}}
+
+</style>
+  <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj48cGF0aCBkPSJNMyAyNyAxMiAxMFExNCA2IDE2IDExTDIzIDI5UTI1IDM0IDI3IDI5TDM3IDExIiBzdHJva2U9IiMyOTYyRkYiIHN0cm9rZS13aWR0aD0iNS41Ii8+PHBhdGggZD0iTTExIDI5IDIxIDExUTIzIDcgMjUgMTFMMzEgMjUiIHN0cm9rZT0iIzI3QjVEQyIgc3Ryb2tlLXdpZHRoPSI0LjUiLz48Y2lyY2xlIGN4PSIzNCIgY3k9IjMwIiByPSIzIiBmaWxsPSIjMjk2MkZGIi8+PC9zdmc+Cg==">
+</head>
+<body>
+<header><div class="wrap top">
+  <div class="brand"><img width="38" height="38" alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0MCA0MCIgZmlsbD0ibm9uZSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj48cGF0aCBkPSJNMyAyNyAxMiAxMFExNCA2IDE2IDExTDIzIDI5UTI1IDM0IDI3IDI5TDM3IDExIiBzdHJva2U9IiMyOTYyRkYiIHN0cm9rZS13aWR0aD0iNS41Ii8+PHBhdGggZD0iTTExIDI5IDIxIDExUTIzIDcgMjUgMTFMMzEgMjUiIHN0cm9rZT0iIzI3QjVEQyIgc3Ryb2tlLXdpZHRoPSI0LjUiLz48Y2lyY2xlIGN4PSIzNCIgY3k9IjMwIiByPSIzIiBmaWxsPSIjMjk2MkZGIi8+PC9zdmc+Cg==">MotionLab</div>
+  <span class="descriptor">九轴运动工作台</span>
+  <div class="right actions">
+    <span id="status"><b class="led"></b><span id="statusText">设备未连接</span></span>
+    <button id="usb" class="primary"><i data-icon="usb"></i>USB 连接</button>
+    <button id="ble"><i data-icon="ble"></i>蓝牙连接</button>
+    <button id="disconnect" hidden><i data-icon="off"></i>断开连接</button>
+    <button id="update"><i data-icon="chip"></i><span>固件升级</span></button>
+  </div>
+</div></header>
+<main class="wrap">
+  <section class="workspace">
+    <section class="panel scene" id="scene">
+      <div class="row scenehead">
+        <h1>运动轨迹</h1>
+        <span id="source" class="tag">演示数据</span>
+        <div class="right switch" id="views"><button class="selected" data-view="3d">3D</button><button data-view="top">俯视</button><button data-view="side">侧视</button></div>
+        <button class="icon" id="full" title="展开视图" aria-label="展开视图"><i data-icon="full"></i></button>
+      </div>
+      <div id="stage">
+        <canvas id="path" aria-label="可拖动旋转的三维轨迹"></canvas>
+        <div class="coordinates" id="coords"></div>
+        <aside id="notice" hidden></aside>
+        <div class="tools">
+          <button id="in" title="放大" aria-label="放大"><i data-icon="plus"></i></button>
+          <button id="out" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button>
+          <button id="reset" title="重置视角" aria-label="重置视角"><i data-icon="target"></i></button>
+        </div>
+      </div>
+      <div class="row foot">
+        <label class="choice"><i data-icon="route"></i><select id="mode" aria-label="轨迹类型"><option value="p">位移轨迹</option><option value="q">朝向轨迹</option></select></label>
+        <button id="help" class="plain icon" title="轨迹说明" aria-label="轨迹说明"><i data-icon="help"></i></button>
+        <div class="right hint"><i data-icon="mouse"></i>拖动旋转 · 滚轮缩放</div>
+      </div>
+    </section>
+    <section class="panel readout">
+      <div class="row datahead"><h2>九轴数据</h2><span class="right hz"><i data-icon="signal"></i><span id="rate">50 Hz</span></span></div>
+      <div id="attitude"></div>
+      <div id="graphs"></div>
+    </section>
+  </section>
+  <section class="panel player">
+    <div class="row commands">
+      <button id="record"><span class="recordDot"></span><span id="recordText">开始记录</span></button>
+      <button id="live" class="plain" hidden><i data-icon="signal"></i>回到实时</button>
+      <span class="divider"></span>
+      <button id="clips" class="plain"><i data-icon="folder"></i><span id="clipName">示例 · 空间曲线</span><i data-icon="down"></i></button>
+      <div class="right row files">
+        <button id="load" class="plain"><i data-icon="import"></i>导入</button>
+        <button id="save" class="plain"><i data-icon="export"></i>导出</button>
+        <input id="json" type="file" accept=".json" hidden>
+      </div>
+    </div>
+    <div class="row transport">
+      <div class="row playbuttons">
+        <button id="back" class="icon plain" aria-label="回到起点" title="回到起点"><i data-icon="back"></i></button>
+        <button id="play" class="icon primary" aria-label="播放" title="播放"><i data-icon="play"></i></button>
+        <button id="loop" class="icon plain" aria-label="循环播放" title="循环播放" aria-pressed="false"><i data-icon="loop"></i></button>
+      </div>
+      <div class="scrub"><input type="range" min="0" max="16000" value="12500" step="1" id="seek" aria-label="回放位置"><div id="ticks"></div></div>
+      <div class="time"><strong id="current"></strong><span> / </span><span id="duration"></span></div>
+      <select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+    </div>
+  </section>
+  <footer class="row"><span id="footnote">演示使用模拟轨迹。实测位移由加速度积分估算，会随时间漂移。</span><span class="right" id="count"></span></footer>
+</main>
+<dialog id="modal">
+  <div class="row modalhead"><h2 id="modalTitle"></h2><button class="icon right plain" id="close" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <section id="library" hidden><p>记录保存在当前浏览器。导出 JSON 后，可在其他电脑回放。</p><div id="entries"></div></section>
+  <section id="exporter" hidden><p>JSON 可重新导入回放，CSV 用于表格和数据分析。</p><div class="row"><button id="jsonOut" class="primary">导出 JSON</button><button id="csvOut">导出 CSV</button></div></section>
+  <section id="explain" hidden>
+    <h3>位移轨迹</h3><p>开始实时采集后先静置约 1 秒。页面用四元数把加速度转到世界坐标系，估计并扣除重力与偏置，再积分得到短时相对位移。静止时速度归零，适合短动作对比，不能作为精准定位。演示曲线使用已知模拟位置。</p>
+    <h3>朝向轨迹</h3><p>显示传感器局部 X 轴在单位球面上的指向变化，直接来自四元数。转动而不平移时，建议选择此视图。</p>
+    <h3>接入 ESP32-S3</h3><p>默认 SCL 接 GPIO4，SDA 接 GPIO5，GND 共地。首次安装 MotionLab 后，选 USB 原生串口或蓝牙 MotionLab-S3。接收遥测时点击开始记录，结束后自动存入记录列表。</p>
+  </section>
+  <section id="firmware" hidden>
+    <p id="deviceInfo"></p>
+    <p>首次使用请通过原生 USB 运行项目内的「首次安装.cmd」。安装后可在这里升级，成功后设备会自动重启。</p>
+    <div id="otaForm">
+      <label>应用固件（motionlab.bin）<input id="bin" type="file" accept=".bin"></label>
+      <div id="keyBox">
+        <label>蓝牙升级密钥<input id="key" type="password" autocomplete="off" maxlength="64" placeholder="从有线连接获取，当前页临时保存"></label>
+        <div class="row"><button id="getKey">用 USB 读取密钥</button><button id="copyKey">复制密钥</button><button class="plain" id="clearKey">清除</button></div>
+      </div>
+      <progress id="progress" value="0" max="1"></progress>
+      <p id="otaStatus" role="status"></p>
+      <div class="row"><button id="startOTA" class="primary">开始升级</button><button id="cancelOTA" hidden>取消升级</button></div>
+    </div>
+  </section>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+// Motion frame: t (ms), a (g), g (deg/s), m (µT), q (wxyz), r (RPY degrees), p (m).
+const Motion = (() => {
+  const D = Math.PI / 180, v3 = () => [0,0,0], norm = v => Math.hypot(...v);
+  function quaternion([r,p,y]) {
+    const [a,b,c] = [r,p,y].map(x => x*D/2), C=Math.cos,S=Math.sin;
+    return [C(a)*C(b)*C(c)+S(a)*S(b)*S(c), S(a)*C(b)*C(c)-C(a)*S(b)*S(c),
+      C(a)*S(b)*C(c)+S(a)*C(b)*S(c), C(a)*C(b)*S(c)-S(a)*S(b)*C(c)];
+  }
+  function rotate([w,x,y,z], [a,b,c],back=false) {
+    if(back) w=-w;
+    const i=2*(y*c-z*b), j=2*(z*a-x*c), k=2*(x*b-y*a);
+    return [a+w*i+y*k-z*j, b+w*j+z*i-x*k, c+w*k+x*j-y*i];
+  }
+  function decode(payload) {
+    if (!/^[a-zA-Z0-9+/]{51}=$/.test(payload)) return;
+    const bytes=Uint8Array.from(atob(payload), c=>c.charCodeAt(0));
+    const d=new DataView(bytes.buffer);
+    const vals=(n,base,scale) => Array.from({length:n},(_,i)=>d.getInt16(base+2*i,true)*scale);
+    const q=vals(4,24,1/16384), l=norm(q);
+    if (Math.abs(l-1)>.005) return;
+    return {t:d.getUint32(0,true),seq:d.getUint16(4,true),a:vals(3,6,16/32767),
+      g:vals(3,12,2000/32767),m:vals(3,18,800/32767),q:q.map(x=>x/l),r:vals(3,32,.01)};
+  }
+
+  // Short-burst displacement only. Learn gravity + constant bias from an initial
+  // still interval. Never integrate through a lost packet burst or across a reset.
+  class Tracker {
+    constructor(){this.reset()}
+    reset(){
+      this.bias=v3(); this.p=v3(); this.v=v3(); this.n=0; this.still=0;
+      this.ready=false; this.last=null; this.time=0;
+    }
+    push(f){
+      const diff=this.last===null?0:(f.t-this.last)>>>0;
+      if(this.last!==null && (!diff || diff>120000)) return;
+      this.time+=diff; this.last=f.t;
+      const a=rotate(f.q,f.a);
+      const still=norm(f.g)<3 && Math.abs(norm(a)-1)<.035;
+      if(!this.ready){
+        if(!still){this.n=0; this.bias=v3()}
+        else {
+          this.n++;
+          this.bias=this.bias.map((x,i)=>x+(a[i]-x)/this.n);
+          this.ready=this.n>=40;
+        }
+      } else if(diff>120){
+        this.v=v3(); this.still=0;
+      } else {
+        const dt=diff/1000, linear=a.map((x,i)=>x-this.bias[i]);
+        this.still=(still && norm(linear)<.035)?this.still+diff:0;
+        for(let i=0;i<3;i++){
+          const old=this.v[i], dv=(Math.abs(linear[i])>.015?linear[i]:0)*9.80665*dt;
+          this.v[i]=this.still>=180?0:(old+dv)*Math.exp(-.35*dt);
+          this.p[i]+=(old+this.v[i])*.5*dt;
+        }
+      }
+      return {...f,t:this.time,p:[...this.p]};
+    }
+  }
+  function demo() {
+    const s=Math.sin, c=Math.cos, T=16, k=2*Math.PI/T;
+    function pos(u) {
+      return [-2.6+u*.86+1.06*s(2.45*u-.62), .94*s(2.45*u-1.8)+.25*s(u),
+              .22+.31*u+(.43+.3*c(u+2))*s(2.45*u-2.3)];
+    }
+    function angles(u) {return [26*s(2*u+.25)+6*s(5*u), 18*c(3*u+.2)-5*s(u), -54*s(u-.45)+25*c(2*u)]}
+    const frames=[];
+    for(let i=0;i<=T*50;i++){
+      const t=i*20,u=t/1000*k,h=.003,p=pos(u), r=angles(u), q=quaternion(r);
+      const a=p.map((x,j)=>(pos(u+h)[j]+pos(u-h)[j]-2*x)*k*k/(9.80665*h*h));
+      a[2]+=1;
+      const [rr,pp]=r.map(x=>x*D),[dr,dp,dy]=r.map((_,j)=>(angles(u+h)[j]-angles(u-h)[j])*k/(2*h));
+      const g=[dr-dy*s(pp), dp*c(rr)+dy*s(rr)*c(pp), dy*c(rr)*c(pp)-dp*s(rr)];
+      const noise=(v,mag)=>v.map((x,j)=>x+mag*(.55*s(i*3+j)+.45*s(i*.79+2*j)));
+      frames.push({t,a:noise(rotate(q,a,true),.007),g:noise(g,.4),m:noise(rotate(q,[25,6,-39],true),.5),q,r,p});
+    }
+    return frames;
+  }
+  const keys={a:3,g:3,m:3,q:4,r:3,p:3};
+  function validate(data) {
+    if(data?.format!=='MotionLab-1'||!Array.isArray(data.frames)||!data.frames.length||data.frames.length>90000) throw Error('请选择 MotionLab 导出的 JSON 记录');
+    let last=-1;
+    return data.frames.map(row=>{
+      const t=row.t;
+      if(!Number.isSafeInteger(t)||t<=last||t>86400000||(last===-1&&t!==0)) throw Error('记录时间戳无效');
+      last=t;
+      const f={t};
+      for (const [key,len] of Object.entries(keys)){
+        const v=row[key];
+        if(!Array.isArray(v)||v.length!==len||!v.every(x=>Number.isFinite(x)&&Math.abs(x)<1e6)) throw Error('记录数据格式错误');
+        f[key]=v;
+      }
+      if(Math.abs(norm(f.q)-1)>.02) throw Error('四元数无效');
+      return f;
+    });
+  }
+  function csv(frames) {
+    return ['t_ms,ax_g,ay_g,az_g,gx_deg_s,gy_deg_s,gz_deg_s,mx_uT,my_uT,mz_uT,qw,qx,qy,qz,roll_deg,pitch_deg,yaw_deg,x_m,y_m,z_m',
+      ...frames.map(f=>[f.t,...Object.keys(keys).flatMap(k=>f[k].map(x=>x.toFixed(6)))].join(','))].join('\r\n');
+  }
+  return {Tracker,rotate,decode,validate,demo,csv};
+})();
+if(typeof module!=='undefined') module.exports=Motion;
+
+</script>
+<script>
+class DeviceLink {
+  constructor(onFrame,onStatus,onLost) {
+    Object.assign(this,{onFrame,onStatus,onLost,partial:'',mtu:20,encoder:new TextEncoder(),decoder:new TextDecoder()});
+  }
+  async open(type){
+    this.type=type;
+    if(type==='usb'){
+      if(!navigator.serial) throw Error('请在电脑的 Chrome 或 Edge 中通过本地页面使用 USB');
+      this.port=await navigator.serial.requestPort({filters:[{usbVendorId:0x303a,usbProductId:0x1001}]});
+      await this.port.open({baudRate:115200,bufferSize:8192});
+      this.writer=this.port.writable.getWriter();
+      this.reader=this.port.readable.getReader();
+      this.readLoop();
+    }else{
+      if(!navigator.bluetooth) throw Error('当前浏览器未提供 Web Bluetooth，请用 Chrome 或 Edge 并开启蓝牙');
+      const uuid=n=>'70f9000'+n+'-7b93-4e9c-a237-61ff9833ab10';
+      this.device=await navigator.bluetooth.requestDevice({filters:[{services:[uuid(1)]}]});
+      this.device.addEventListener('gattserverdisconnected',()=>this.lost(),{once:true});
+      const gatt=await this.device.gatt.connect(), svc=await gatt.getPrimaryService(uuid(1));
+      this.rx=await svc.getCharacteristic(uuid(2));
+      this.tx=await svc.getCharacteristic(uuid(3));
+      this.tx.addEventListener('characteristicvaluechanged',e=>this.feed(e.target.value));
+      await this.tx.startNotifications();
+    }
+    await this.write('\n');
+    const info=await this.ask('INFO','INFO MotionLab ',4500);
+    const [,,version,status,sda,scl,slot,ble,mtu]=info.split(' ');
+    this.info={version,status,sda,scl,slot,ble:ble==='1'};
+    this.mtu=Math.min(244,Math.max(20,Number(mtu)||20));
+    return this.info;
+  }
+  async readLoop(){
+    try {
+      for(;;){
+        const {done,value}=await this.reader.read();
+        if(done) break;
+        this.feed(value);
+      }
+    } catch(e) {
+      if(!this.closed) console.warn('USB 流已中断',e.message);
+    } finally {
+      this.reader.releaseLock();
+      this.reader=null;
+      this.lost();
+    }
+  }
+  lost(){
+    if(this.closed) return;
+    this.close();
+    this.onLost();
+  }
+  async close(){
+    if(this.closed) return;
+    this.closed=true;
+    this.wait?.fail(Error('连接已断开'));
+    try {await this.reader?.cancel()} catch{}
+    try {this.writer?.releaseLock()} catch{}
+    try {await this.port?.close()} catch{}
+    if(this.device?.gatt.connected) this.device.gatt.disconnect();
+  }
+  feed(value){
+    this.partial+=this.decoder.decode(value,{stream:true});
+    const lines=this.partial.split('\n');
+    this.partial=lines.pop().slice(-300);
+    for(let line of lines){
+      line=line.trim();
+      if(line.startsWith('M ')){
+        const frame=Motion.decode(line.slice(2));
+        if(frame) this.onFrame(frame);
+      }else if(/^S (ready|missing|error)$/.test(line)) this.onStatus(line.slice(2));
+      else if(this.wait && line.startsWith('ERR ')) this.wait.fail(Error('设备返回 '+line));
+      else if(this.wait && line.startsWith(this.wait.prefix)) this.wait.ok(line);
+    }
+  }
+  async write(text){
+    const data=this.encoder.encode(text);
+    if(this.type==='usb') return this.writer.write(data);
+    for(let i=0;i<data.length;i+=this.mtu) await this.rx.writeValueWithResponse(data.subarray(i,i+this.mtu));
+  }
+  ask(cmd,prefix,timeout=10000){
+    if(this.wait || this.closed) return Promise.reject(Error('设备忙或已断开'));
+    return new Promise((resolve,reject)=>{
+      const done=(fn,v)=>{if(this.wait!==req)return;this.wait=null;clearTimeout(timer);fn(v)};
+      const req=this.wait={prefix,ok:v=>done(resolve,v),fail:e=>done(reject,e)};
+      const timer=setTimeout(()=>req.fail(Error('设备未响应，请确认已安装 MotionLab 固件')),timeout);
+      this.write(cmd+'\n').catch(req.fail);
+    });
+  }
+  async upgrade(bytes,secret,progress,cancel){
+    const hex=data=>Array.from(new Uint8Array(data),b=>b.toString(16).padStart(2,'0')).join('');
+    const size=bytes.length;
+    if(size<288 || size>0x1f0000 || bytes[0]!==0xe9 || bytes[12]!==9 || bytes[13]!==0 ||
+      new TextDecoder().decode(bytes.slice(80,90))!=='motionlab\0')
+      throw Error('请选择 ESP32-S3 的 motionlab.bin 应用固件');
+    const sha=hex(await crypto.subtle.digest('SHA-256',bytes));
+    let start='BEGIN '+size+' '+sha;
+    if(this.type==='ble'){
+      if(!/^[a-fA-F0-9]{64}$/.test(secret)) throw Error('请先用 USB 获取 64 位十六进制升级密钥');
+      const nonce=(await this.ask('CHALLENGE','CHALLENGE ')).split(' ')[1];
+      const k=Uint8Array.from(secret.match(/../g),x=>parseInt(x,16));
+      const key=await crypto.subtle.importKey('raw',k,{name:'HMAC',hash:'SHA-256'},false,['sign']);
+      const msg=this.encoder.encode(nonce+':'+size+':'+sha);
+      start+=' '+hex(await crypto.subtle.sign('HMAC',key,msg));
+    }
+    let started=false;
+    try {
+      // An explicit rejection has no session to cancel. A lost first ACK may
+      // leave an active writer on the device, so also abort on timeout.
+      const initial=await this.ask(start,'ACK ').catch(e=>{
+        started=!e.message.includes('ERR ');
+        throw e;
+      });
+      started=true;
+      if(initial!=='ACK 0') throw Error('起始偏移不匹配');
+      for(let i=0;i<size;){
+        if(cancel()) throw Error('升级已取消，保留当前固件');
+        const part=bytes.subarray(i,i+768);
+        const ack=await this.ask('DATA '+i+' '+btoa(String.fromCharCode(...part)),'ACK ');
+        i+=part.length;
+        if(ack!=='ACK '+i) throw Error('写入偏移不匹配');
+        progress(i/size);
+      }
+      if(cancel()) throw Error('升级已取消，保留当前固件');
+      await this.ask('END','DONE',15000);
+    } catch(e){
+      if(started && !this.closed){
+        try {await this.ask('\nABORT','OK',2500)} catch{}
+      }
+      throw e;
+    }
+  }
+}
+if(typeof module!=='undefined') module.exports=DeviceLink;
+
+</script>
+<script>
+function setupCanvas(el){
+  const d=Math.min(devicePixelRatio,2), w=el.clientWidth,h=el.clientHeight;
+  if(el.width!==Math.round(w*d) || el.height!==Math.round(h*d)){
+    el.width=Math.round(w*d); el.height=Math.round(h*d);
+  }
+  const ctx=el.getContext('2d');
+  ctx.setTransform(d,0,0,d,0,0); ctx.clearRect(0,0,w,h);
+  return {ctx,w,h};
+}
+const colors=['#2465f4','#05ac8d','#f57944'];
+function graph(el,values,key,index){
+  const {ctx:c,w,h}=setupCanvas(el);
+  if(!h || !w) return;
+  c.lineWidth=1;c.strokeStyle='#e1e8f2'; c.setLineDash([3,4]);
+  for(let i=0;i<3;i++){
+    const y=6+(h-12)*i/2;
+    c.beginPath();c.moveTo(0,y);c.lineTo(w,y);c.stroke();
+  }
+  c.setLineDash([]);
+  if(index<0) return;
+  const start=Math.max(0,index-240), t=values[index].t;
+  let bound=key==='a'?1.12:key==='g'?15:35;
+  for(let i=start;i<=index;i++) for(let j=0;j<3;j++) bound=Math.max(bound,Math.abs(values[i][key][j])*1.05);
+  for(let j=0;j<3;j++){
+    c.beginPath();c.lineWidth=1.7;c.strokeStyle=colors[j];c.lineCap='round';c.lineJoin='round';
+    let x,y;
+    for(let i=start;i<=index;i++){
+      x=w-4-(t-values[i].t)/4800*(w-4); y=h/2-values[i][key][j]/bound*(h/2-5);
+      if(i===start||values[i].t-values[i-1].t>120) c.moveTo(x,y);
+      else c.lineTo(x,y);
+    }
+    c.stroke();
+    c.fillStyle=colors[j]; c.beginPath(); c.arc(x,y,3,0,2*Math.PI); c.fill();
+  }
+}
+
+class Scene {
+  constructor(canvas,refresh){
+    this.canvas=canvas;this.refresh=refresh;this.set('3d');
+    let drag;
+    canvas.onpointerdown=e=>{
+      canvas.setPointerCapture(e.pointerId);
+      drag={x:e.clientX,y:e.clientY,a:this.a,b:this.b};
+    };
+    canvas.onpointermove=e=>{
+      if(!drag)return;
+      this.a=drag.a+(e.clientX-drag.x)*.008;
+      this.b=Math.max(-1.45,Math.min(Math.PI/2,drag.b+(e.clientY-drag.y)*.007));
+      this.highlight('3d');refresh();
+    };
+    canvas.onlostpointercapture=()=>drag=null;
+    canvas.onwheel=e=>{e.preventDefault(); this.zoomBy(Math.exp(-e.deltaY*.001))};
+  }
+  highlight(v){document.querySelectorAll('[data-view]').forEach(el=>{
+    el.classList.toggle('selected',el.dataset.view===v);
+    el.setAttribute('aria-pressed',el.dataset.view===v);
+  })}
+  set(view){
+    this.highlight(view);
+    this.a=view==='3d'?-.27:0;
+    this.b=view==='3d'?.60:view==='top'?Math.PI/2:0;
+    this.zoom=1;
+  }
+  zoomBy(k){this.zoom=Math.max(.28,Math.min(5,this.zoom*k));this.refresh()}
+  draw(frames,idx,mode){
+    const {ctx:c,w,h}=setupCanvas(this.canvas);
+    if(!h||!w)return;
+    const rad=mode==='q', small=w<520, A=Math.cos(this.a),B=Math.sin(this.a),
+      C=Math.cos(this.b),D=Math.sin(this.b);
+    const camera=([x,y,z])=>[A*x-B*y,-D*(B*x+A*y)-C*z];
+    const get=f=>rad?Motion.rotate(f.q,[1,0,0]):f.p;
+    const pts=[],step=Math.max(1,Math.ceil(frames.length/1800));
+    let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,z0=Infinity,z1=-Infinity;
+    for(let i=0;i<frames.length;i+=step) {
+      const a=get(frames[i]);pts.push({i,a});
+      x0=Math.min(x0,a[0]);x1=Math.max(x1,a[0]);y0=Math.min(y0,a[1]);y1=Math.max(y1,a[1]);
+      z0=Math.min(z0,a[2]);z1=Math.max(z1,a[2]);
+    }
+    if(!pts.length||rad){x0=y0=z0=-1;x1=y1=z1=1}
+    const mid=[(x0+x1)/2,(y0+y1)/2,(z0+z1)/2],floor=z0-Math.max(.02,(z1-z0)*.12);
+    const center=camera(mid);
+    let spanX=.12,spanY=.1;
+    for(const {a} of pts){
+      const [x,y]=camera(a);
+      spanX=Math.max(spanX,Math.abs(x-center[0]));spanY=Math.max(spanY,Math.abs(y-center[1]));
+    }
+    const scale=Math.min(w*(small?.35:.385)/spanX,h*.37/spanY,rad?h*.45:Infinity)*this.zoom;
+    const project=a=>{const [x,y]=camera(a);return [w*.49+(x-center[0])*scale,h*.49+(y-center[1])*scale]};
+    const base=a=>project([a[0],a[1],floor]);
+    const line=(points,stroke,thick=1,dash=[])=>{
+      if(points.length<2)return;
+      c.strokeStyle=stroke;c.lineWidth=thick;c.setLineDash(dash);c.beginPath();
+      c.moveTo(...points[0]);
+      for(let i=1;i<points.length;i++) c.lineTo(...points[i]);
+      c.stroke();c.setLineDash([]);
+    };
+    const circle=([x,y],r,fill,stroke='',width=1)=>{
+      c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=fill;c.fill();
+      if(stroke){c.lineWidth=width;c.strokeStyle=stroke;c.stroke()}
+    };
+    const polygon=(points,col)=>{
+      c.beginPath(); c.moveTo(...points[0]);points.slice(1).forEach(p=>c.lineTo(...p));c.closePath();c.fillStyle=col;c.fill();
+    };
+    // Faded ground with lines spaced at a round world-space interval.
+    const ideal=(small?26:41)/scale,unit=Math.pow(10,Math.floor(Math.log10(ideal)));
+    const spacing=unit*[1,2,5,10].find(n=>n*unit>=ideal);
+    const groundY=base(mid)[1], dim=Math.hypot(w,h)*1.45/scale, top=Math.max(8,groundY-h*.58);
+    if(Math.abs(D)>.065) {
+      const fade=c.createLinearGradient(0,top,0,Math.max(h,top+1));
+      fade.addColorStop(0,'#aec2dc00');fade.addColorStop(.55,'#afc5e060');fade.addColorStop(1,'#abc1df87');
+      for(let j=0;j<2;j++){
+        const n=Math.min(85,Math.ceil(dim/spacing/Math.abs(D)));
+        c.beginPath();
+        for(let i=-n;i<=n;i++){
+          const p=[...mid];p[j]=Math.round(mid[j]/spacing)*spacing+i*spacing;
+          p[1-j]-=dim/Math.abs(D);
+          c.moveTo(...base(p));p[1-j]+=2*dim/Math.abs(D);c.lineTo(...base(p));
+        }
+        c.lineWidth=.85;c.strokeStyle=fade;c.stroke();
+      }
+    }else{
+      const step=spacing*scale;
+      for(let i=-24;i<=24;i++){
+        const x=w/2+i*step,y=h/2+i*step;
+        line([[0,y],[w,y]],'#e0e8f4');line([[x,12],[x,h]],'#e0e8f4');
+      }
+    }
+    c.lineJoin=c.lineCap='round';
+    if(idx>=0){
+      const cursor=get(frames[idx]), point=project(cursor);
+      const before=pts.filter(p=>p.i<idx).map(p=>p.a);before.push(cursor);
+      const tail=[point,...pts.filter(p=>p.i>idx).map(p=>project(p.a))];
+      const track=before.map(project);
+      if(Math.abs(C)>.1){
+        line(before.map(base),'#99b7dd55',small?2:3,[4,5]);
+        for(let i=0;i<before.length;i+=Math.max(1,Math.floor(pts.length/14))){
+          line([base(before[i]),track[i]],'#a6bfe372',1,[2,5]);
+          circle(base(before[i]),2,'#b6cde8');
+        }
+        line([base(cursor),point],'#487dfeaa',1.3,[3,5]);
+        circle(base(cursor),4,'#fafcff','#7d9dea',1.6);
+      }
+      if(rad){
+        line([project([0,0,0]),point],'#1ba0d7',2.5,[4,5]);
+        circle(project([0,0,0]),4,'#254f93');
+      }
+      line(tail,'#aebfdf',small?2:3,[6,7]);
+      line(track,'#fff',small?6:9);
+      // Time-coded stroke, thickening very slightly towards the moving tip.
+      for(let i=1;i<track.length;i++){
+        const t=i/track.length;
+        const col='hsl('+(248-67*t)+' 87% '+(65-23*t)+'%)';
+        line([track[i-1],track[i]],col,(small?3.6:5.7)*(.76+.3*t));
+      }
+      const first=track[0];
+      circle(first,7,'#fff','#7458f8',2.2);circle(first,3,'#7458f8');
+      c.font='500 12px "Microsoft YaHei"';c.textAlign='center';c.fillStyle='#60599c';
+      if(Math.hypot(point[0]-first[0],point[1]-first[1])>48)c.fillText('起点',first[0],first[1]-15);
+      const [x,y]=point;
+      circle(point,small?13:18,'#07bcb824','#23c3c28c');
+      circle(point,small?7:9,'#03b4b4','#fff',3);
+      // Tiny attitude-oriented craft. Local +X is the nose.
+      const tip=(a,b,d)=>{const [u,v]=camera(Motion.rotate(frames[idx].q,[a,b,d]));return [x+u*(small?.78:1.26),y+v*(small?.78:1.26)]};
+      const s=tip(34,0,0),l=tip(-14,-18,0),r=tip(-14,18,0),k=tip(-7,0,0),j=tip(-8,0,11);
+      c.save();c.shadowColor='#1354df47';c.shadowBlur=10;c.shadowOffsetY=4;
+      polygon([s,l,k,r],'#174ac8');c.restore();
+      polygon([s,r,k],'#3279ff');polygon([s,l,k],'#1b42bf');polygon([s,k,j],'#97ceff');
+      line([s,l,k,r,s],'#fff',1.2);
+    }
+    // Fixed orientation triad follows camera rotation.
+    const ox=small?42:61,oy=h-(small?36:45),L=small?21:27;
+    c.font='bold 11px "Segoe UI"';c.textAlign='center';
+    for(let i=0;i<3;i++){
+      const dir=[0,0,0];dir[i]=1;
+      const [x,y]=camera(dir);if(Math.hypot(x,y)<.18)continue;
+      const tip=[ox+x*L,oy+y*L];
+      line([[ox,oy],tip],colors[i],2);
+      circle(tip,2.5,colors[i]);
+      c.fillStyle=colors[i];c.fillText('XYZ'[i],ox+x*(L+13),oy+y*(L+13)+4);
+    }
+    circle([ox,oy],3,'white','#93a5bf',1.4);
+    if(idx>=0&&!small){
+      const x=w-103,y=h-21;
+      c.fillStyle='#778ba7';c.font='12px Segoe UI';c.textAlign='right';
+      c.fillText(rad?'单位方向':('网格 '+Number(spacing.toPrecision(2))+' m'),x+30,y);
+    }
+  }
+}
+
+</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const icons={
+  usb:'M12 20V3m-3 3 3-3 3 3M12 17l-6-4V9m6 5 6-4V7M4 9h4M16 6h4v2h-4z M10 20a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+  ble:'M6 6l12 12-6 4V2l6 4L6 18', off:'M12 2v10M6 5a9 9 0 1 0 12 0',
+  chip:'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 9h6v6H9zM9 1v3m6 0V1M1 9h3m0 6H1m22-6h-3m0 6h3M9 20v3m6 0v-3',
+  full:'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5',close:'M6 6l12 12M18 6 6 18',
+  plus:'M5 12h14m-7-7v14',minus:'M5 12h14',target:'M4 12a8 8 0 1 1 16 0a8 8 0 1 1-16 0M12 2v4m0 12v4M2 12h4m12 0h4M10 12a2 2 0 1 1 4 0a2 2 0 1 1-4 0',
+  route:'M3 17a3 3 0 1 1 6 0a3 3 0 1 1-6 0M15 6a3 3 0 1 1 6 0a3 3 0 1 1-6 0M9 17h8a2.75 2.75 0 0 0 0-5.5H7A2.75 2.75 0 0 1 7 6h8',
+  help:'M2 12a10 10 0 1 1 20 0a10 10 0 1 1-20 0M9 9q0-3 3-3t3 3q0 1.5-2 2.5-1 .5-1 2M12 17h.01',
+  mouse:'M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0ZM12 6v4', signal:'M2 12h4l3-8 5 16 3-8h5',
+  folder:'M3 6q0-2 2-2h5l3 3h6q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM4 10h16',down:'M6 9l6 6 6-6',
+  import:'M4 15v5h16v-5M12 15V3M7 8l5-5 5 5',export:'M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5',
+  loop:'m15 2 4 4-4 4M19 6H8q-5 0-5 5m6 11-4-4 4-4m-4 4h11q5 0 5-5',
+  back:'M5 5v14M19 5 8 12l11 7z',play:'M6 4.6q0-2 1.7-1l12 7.3q1.7 1.1 0 2.2l-12 7.3q-1.7 1-1.7-1z',
+  pause:'M6 4h4v16H6zM14 4h4v16h-4z'
+};
+function svg(icon){return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+icons[icon]+'" '+(['play','pause','back'].includes(icon)?'fill="currentColor" stroke-width="1"':'')+' /></svg>'}
+document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=svg(el.dataset.icon));
+const graphs=[['a','加速度','g'],['g','角速度','°/s'],['m','磁场强度','µT']];
+$('graphs').innerHTML=graphs.map(([k,title,unit])=>'<div class="graph"><div class="row"><h3>'+title+'<small>'+unit+'</small></h3><div class="axis" id="'+k+'"></div></div><div class="plot"><canvas id="plot'+k+'" aria-label="'+title+'曲线"></canvas></div></div>').join('');
+$('attitude').innerHTML=['横滚 Roll','俯仰 Pitch','偏航 Yaw'].map((lbl,i)=>'<div class="'+'xyz'[i]+'"><span>'+lbl+'</span><strong id="r'+i+'"></strong></div>').join('');
+let dirty=true;
+const scene=new Scene($('path'),()=>dirty=true);
+const demo={name:'示例 · 空间曲线',simulated:true,frames:Motion.demo()};
+const tracker=new Motion.Tracker();
+let clip=demo, cursor=14400, playing=false, looping=false, recording=false, isLive=false;
+let link=null, connecting=false, sensor='missing', busy=false, cancel=false, lastFrame=0;
+let liveFrames=[], take=[], origin, simIndex=0, started=0, liveName='', timer, lastTick=performance.now();
+const clips=new Map();
+const duration=frames=>frames.at(-1)?.t||0;
+const time=t=>[Math.floor(t/60000),Math.floor(t/1000)%60].map(n=>String(n).padStart(2,'0')).join(':')+'.'+String(Math.floor(t%1000/10)).padStart(2,'0');
+const axes=(v,dp,suffix='')=>v.map((x,i)=>'<span><b class="'+'xyz'[i]+'">'+'XYZ'[i]+'</b>'+(x==null?'—':x.toFixed(dp)+suffix)+'</span>').join('');
+function toast(message){
+  clearTimeout(timer); $('toast').textContent=message;$('toast').hidden=false;
+  timer=setTimeout(()=>$('toast').hidden=true,4600);
+}
+function modal(section,title){
+  document.querySelectorAll('#modal>section').forEach(el=>el.hidden=el.id!==section);
+  $('modalTitle').textContent=title;$('modal').showModal();
+}
+$('close').onclick=()=>$('modal').close();
+$('modal').oncancel=e=>{if(busy)e.preventDefault()};
+$('help').onclick=()=>modal('explain','如何看轨迹');
+$('mode').onchange=()=>{scene.set('3d');dirty=true};
+$('views').onclick=e=>{if(e.target.dataset.view){scene.set(e.target.dataset.view);dirty=true}};
+$('reset').onclick=()=>{scene.set('3d');dirty=true};
+$('in').onclick=()=>scene.zoomBy(1.25);
+$('out').onclick=()=>scene.zoomBy(.8);
+$('full').onclick=()=>{
+  const big=$('scene').classList.toggle('expanded');
+  $('full').innerHTML=svg(big?'close':'full');
+  $('full').setAttribute('aria-label',$('full').title=big?'收起视图':'展开视图');
+};
+new ResizeObserver(()=>dirty=true).observe($('path'));
+function controls(){
+  const ready=!!link?.info;
+  $('statusText').textContent=connecting?'连接中…':!ready?'设备未连接':(link.type==='usb'?'USB':'蓝牙')+' · '+(sensor==='ready'?'IMU 在线':sensor==='error'?'数据异常':'等待 IMU');
+  $('status').className=ready?(sensor==='ready'?'ready':'wait'):'';
+  $('usb').hidden=$('ble').hidden=ready;
+  $('disconnect').hidden=!ready;
+  $('usb').disabled=$('ble').disabled=connecting||recording;
+  $('update').disabled=recording||connecting;
+  $('live').hidden=!ready||isLive||recording;
+  $('clips').disabled=$('load').disabled=recording;
+  $('save').disabled=recording||isLive||!clip.frames.length;
+  $('record').disabled=connecting||(!recording&&ready&&(sensor!=='ready'||!tracker.ready));
+  $('recordText').textContent=recording?'停止记录':'开始记录';
+  $('record').classList.toggle('active',recording);
+  $('clipName').textContent=recording?liveName:isLive?'实时采集':clip.name;
+  $('source').textContent=recording?(link?'正在记录':'模拟记录'):isLive?'实时数据':clip.simulated?'演示数据':'记录回放';
+  $('source').style.color=recording?'#cf3749':'';
+  $('source').style.background=recording?'#fff0f2':'';
+  $('footnote').textContent=(recording?!link:!isLive&&clip.simulated)?'演示使用模拟轨迹。实测位移由加速度积分估算，会随时间漂移。':'位移为短时相对估算，存在积分漂移。查看转动时可切换到朝向轨迹。';
+  for(const id of ['play','seek','back','speed','loop']) $(id).disabled=isLive||recording||clip.frames.length<2;
+  $('play').innerHTML=svg(playing?'pause':'play');
+  $('play').setAttribute('aria-label',$('play').title=playing?'暂停':'播放');
+  $('loop').setAttribute('aria-pressed',String(looping));
+  dirty=true;
+}
+function view(other){
+  clip=other;isLive=false;playing=false;cursor=0;
+  scene.set('3d'); controls();
+}
+function goLive(){playing=false;isLive=true;scene.set('3d');controls()}
+$('live').onclick=goLive;
+$('play').onclick=()=>{
+  if(!playing&&cursor>=duration(clip.frames))cursor=0;
+  playing=!playing;lastTick=performance.now();controls();
+};
+$('loop').onclick=()=>{looping=!looping;controls()};
+$('back').onclick=()=>{cursor=0;playing=false;controls()};
+$('seek').oninput=e=>{cursor=Number(e.target.value);playing=false;controls()};
+window.onkeydown=e=>{
+  if($('modal').open)return;
+  if(e.key==='Escape'&&$('scene').classList.contains('expanded'))$('full').click();
+  if(e.code==='Space'&&e.target===document.body){e.preventDefault();$('play').click()}
+};
+
+// Persist each recording independently. If local browser storage is unavailable,
+// the current session is still exportable.
+const db=new Promise(resolve=>{
+  try {
+    const req=indexedDB.open('motionlab',1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('clips',{keyPath:'id'});
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>resolve(null);
+  } catch{resolve(null)}
+});
+const store=(db,mode='readonly')=>db.transaction('clips',mode).objectStore('clips');
+async function keep(item){
+  clips.set(item.id,item);
+  const local=await db;
+  const fail=()=>toast('浏览器未能保存记录，请及时导出 JSON');
+  if(!local)return fail();
+  try {store(local,'readwrite').put(item).transaction.onabort=fail} catch{fail()}
+}
+$('clips').onclick=async()=>{
+  const el=$('entries');el.replaceChildren();
+  const local=await db;
+  if(local) await new Promise(resolve=>{
+    const req=store(local).getAll();
+    req.onsuccess=()=>{req.result.forEach(x=>clips.set(x.id,x));resolve()};
+    req.onerror=()=>resolve();
+  });
+  for(const item of [demo,...Array.from(clips.values()).sort((a,b)=>b.id-a.id)]){
+    const row=document.createElement('div'), open=document.createElement('button'),info=document.createElement('span');
+    row.className='row';open.className='plain';open.textContent=item.name;
+    open.onclick=()=>{$('modal').close();view(item);$('play').click()};
+    info.textContent=time(duration(item.frames));row.append(open,info);
+    if(item.id){
+      const del=document.createElement('button');del.className='plain';del.textContent='删除';
+      del.onclick=()=>{
+        if(del.textContent==='删除'){del.textContent='确认删除';return}
+        clips.delete(item.id);row.remove();
+        if(local)store(local,'readwrite').delete(item.id);
+      };row.append(del);
+    }
+    el.append(row);
+  }
+  modal('library','记录列表');
+};
+$('load').onclick=()=>$('json').click();
+$('json').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  try{
+    if(file.size>50*1024*1024)throw Error('记录超过 50 MB');
+    const data=JSON.parse(await file.text());
+    const item={id:Date.now(),name:file.name.replace(/\.json$/i,'').slice(0,55),simulated:data.simulated===true,frames:Motion.validate(data)};
+    if(recording)return;
+    keep(item);view(item);cursor=duration(item.frames);toast('已导入 '+item.frames.length+' 帧');
+  }catch(err){toast('导入失败，'+err.message)}
+};
+$('save').onclick=()=>modal('exporter','导出记录');
+function save(ext){
+  const contents=ext==='json'?JSON.stringify({format:'MotionLab-1',...clip}):'\uFEFF'+Motion.csv(clip.frames);
+  const url=URL.createObjectURL(new Blob([contents],{type:ext==='json'?'application/json':'text/csv'}));
+  const a=document.createElement('a');a.href=url;a.download='MotionLab-'+(clip.simulated?'demo-':'')+(clip.id||Date.now())+'.'+ext;
+  a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);$('modal').close();
+}
+$('jsonOut').onclick=()=>save('json');$('csvOut').onclick=()=>save('csv');
+
+function capture(f){
+  if(!take.length) origin=f;
+  take.push({...f,t:f.t-origin.t,p:f.p.map((v,i)=>v-origin.p[i])});
+  dirty=true;
+  if(take.length>=90000) finish('已达到 90,000 帧记录上限');
+}
+function finish(message=''){
+  if(!recording)return;
+  recording=false;
+  if(take.length){
+    const item={id:Date.now(),name:liveName,simulated:!link,frames:take};
+    keep(item);view(item);cursor=duration(take);
+    toast((message?message+'，':'')+'已保存 '+take.length+' 帧，点击播放可回看');
+  }else {controls();toast('未收到数据，未生成记录')}
+}
+$('record').onclick=()=>{
+  if(recording)return finish();
+  recording=true;playing=false;isLive=false;take=[];started=performance.now();simIndex=0;
+  liveName=(link?'实测':'模拟')+' · '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  if(!link)toast('正在记录 16 秒模拟动作，可随时停止');
+  controls();
+};
+function status(value){
+  const changed=sensor!==value;
+  sensor=value;
+  if(value!=='ready'&&changed){
+    if(recording) finish('IMU 信号中断');
+    tracker.reset();liveFrames=[];
+  }
+  if(changed) controls();
+}
+function sample(raw){
+  lastFrame=performance.now();
+  if(tracker.last!==null&&((raw.t-tracker.last)>>>0)>120000){
+    if(recording) finish('设备时间中断');
+    tracker.reset();liveFrames=[];
+  }
+  const was=tracker.ready,f=tracker.push(raw);
+  if(!f)return;
+  status('ready');
+  if(tracker.ready!==was)controls();
+  liveFrames.push(f);if(liveFrames.length>1500)liveFrames.shift();
+  if(recording)capture(f);
+  if(isLive)dirty=true;
+}
+function clearLink(){
+  if(recording)finish('设备断开');
+  link=null;connecting=false;tracker.reset();liveFrames=[];lastFrame=0;sensor='missing';
+  if(isLive)view(clip);else controls();
+  if($('modal').open&&!$('firmware').hidden&&!busy)firmwareInfo();
+}
+async function connect(type){
+  connecting=true;controls();
+  const dev=new DeviceLink(sample,status,()=>{
+    if(dev!==link)return;
+    clearLink();if(!busy)toast('设备连接已断开');
+  });
+  link=dev;
+  try{
+    const info=await dev.open(type);
+    if(link!==dev)return;
+    sensor=info.status;connecting=false;goLive();
+  }catch(err){
+    await dev.close();
+    if(link===dev)clearLink();
+    if(err.name!=='NotFoundError')toast('连接失败，'+err.message);
+  }
+}
+$('usb').onclick=()=>connect('usb');$('ble').onclick=()=>connect('ble');
+$('disconnect').onclick=async()=>{
+  const dev=link;
+  if(recording)finish();
+  if(!dev)return;
+  try{await dev.ask('STOP','OK',600)}catch{}
+  await dev.close();if(link===dev)clearLink();
+};
+function firmwareInfo(){
+  const info=link?.info;
+  $('deviceInfo').textContent=info?('MotionLab '+info.version+' · '+(link.type==='usb'?'USB':'蓝牙')+' · '+info.slot+' · SDA '+info.sda+' / SCL '+info.scl):'设备未连接，请先通过 USB 或蓝牙连接已安装固件的开发板。';
+  $('otaForm').hidden=!info;$('getKey').hidden=link?.type!=='usb';
+  $('key').readOnly=link?.type==='usb';
+  $('key').placeholder=link?.type==='usb'?'仅蓝牙升级需要，USB 升级可跳过':'请粘贴 USB 读取的 64 位密钥';
+  $('otaStatus').textContent='';$('progress').value=0;
+}
+$('update').onclick=()=>{firmwareInfo();modal('firmware','固件升级')};
+$('clearKey').onclick=()=>{
+  $('key').value='';
+  $('otaStatus').textContent='已清除本页密钥，设备上的密钥保持不变。';
+};
+$('copyKey').onclick=async()=>{
+  if(!/^[a-fA-F0-9]{64}$/.test($('key').value)){
+    $('otaStatus').textContent='请先通过 USB 读取密钥。';return;
+  }
+  try {
+    await navigator.clipboard.writeText($('key').value);
+    $('otaStatus').textContent='已复制。请妥善保管密钥，之后可直接粘贴进行蓝牙升级。';
+  } catch {
+    $('otaStatus').textContent='剪贴板不可用，可在当前页面切换到蓝牙进行升级。';
+  }
+};
+$('getKey').onclick=async()=>{
+  try{
+    $('key').value=(await link.ask('KEY','KEY ')).slice(4);
+    $('otaStatus').textContent='密钥仅保存在当前页面。断开 USB 后可切换蓝牙进行升级，刷新会清除密钥。';
+  }catch(e){$('otaStatus').textContent=e.message}
+};
+$('cancelOTA').onclick=()=>{cancel=true};
+$('startOTA').onclick=async()=>{
+  const file=$('bin').files[0],dev=link;
+  if(!file||file.size>0x1f0000){$('otaStatus').textContent='请选择不超过 1984 KiB 的应用固件';return}
+  cancel=false;busy=true;
+  const lock=()=>{for(const id of ['close','bin','key','getKey','copyKey','clearKey','startOTA'])$(id).disabled=busy;$('cancelOTA').hidden=!busy};
+  lock();$('otaStatus').textContent='正在校验固件…';$('progress').value=0;
+  try{
+    await dev.upgrade(new Uint8Array(await file.arrayBuffer()),$('key').value.trim(),p=>{
+      $('progress').value=p;
+      $('otaStatus').textContent=p===1?'正在验证分区，请勿断电…':'正在写入备用分区 '+(p*100).toFixed(1)+'%';
+      if(p===1)$('cancelOTA').hidden=true;
+    },()=>cancel);
+    await dev.close();if(dev===link)clearLink();
+    $('modal').close();toast('固件校验通过，设备正在自动重启。请重新连接确认版本。');
+  }catch(e){
+    $('otaStatus').textContent=e.message;
+    if(!link){$('modal').close();toast(e.message+'，重新连接后请检查固件版本')}
+  }finally{busy=false;lock()}
+};
+window.addEventListener('beforeunload',e=>{if(busy||recording){e.preventDefault();e.returnValue=''}});
+
+function display(){
+  const frames=recording?take:isLive?liveFrames:clip.frames;
+  const total=duration(frames),cur=recording||isLive?total:cursor;
+  let lo=0,hi=frames.length;
+  while(lo<hi){const mid=(lo+hi)>>>1;if(frames[mid].t<=cur)lo=mid+1;else hi=mid}
+  const idx=lo-1,f=frames[idx],mode=$('mode').value;
+  scene.draw(frames,idx,mode);
+  const warn=$('notice');
+  warn.textContent=!isLive?'':sensor==='error'?'IMU 数据异常，请检查 I²C 接线和模块型号':sensor!=='ready'?'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl:!tracker.ready?'请保持静止约 1 秒，正在估计重力与零偏':'';
+  warn.hidden=!warn.textContent;
+  $('coords').innerHTML=f?axes(mode==='p'?f.p:Motion.rotate(f.q,[1,0,0]),2,mode==='p'?' m':''):'';
+  for(let i=0;i<3;i++)$('r'+i).textContent=f?f.r[i].toFixed(1)+'°':'—';
+  for(const [k] of graphs){
+    $(k).innerHTML=axes(f?f[k]:[null,null,null],k==='a'?2:1);
+    graph($('plot'+k),frames,k,idx);
+  }
+  const n=frames.length-1,j=Math.max(0,n-50),dt=frames[n]?.t-frames[j]?.t;
+  $('rate').textContent=dt?Math.round(1000*(n-j)/dt)+' Hz':'— Hz';
+  $('count').textContent=frames.length.toLocaleString()+' 帧';
+  $('seek').max=total||1;$('seek').value=cur;
+  $('seek').style.setProperty('--percent',(100*cur/(total||1))+'%');
+  $('current').textContent=time(cur);$('duration').textContent=time(total);
+  const ticks=$('ticks'),num=ticks.clientWidth>640?8:4;
+  const stamp=total+'-'+num;
+  if(ticks.dataset.stamp!==stamp){
+    ticks.dataset.stamp=stamp;
+    ticks.innerHTML=Array.from({length:num+1},(_,i)=>'<span>'+time(total*i/num).split('.')[0]+'</span>').join('');
+  }
+}
+function tick(now){
+  if(recording&&!link){
+    while(simIndex<demo.frames.length&&demo.frames[simIndex].t<=now-started) capture(demo.frames[simIndex++]);
+    if(simIndex>=demo.frames.length) finish();
+  }
+  if(link?.info && sensor==='ready' && lastFrame && now-lastFrame>1800 && !busy)status('missing');
+  if(playing){
+    const t=duration(clip.frames);cursor+=Math.max(0,now-lastTick)*Number($('speed').value);
+    if(cursor>=t){
+      if(looping)cursor%=t;
+      else {cursor=t;playing=false;controls()}
+    }
+    dirty=true;
+  }
+  lastTick=now;
+  if(dirty){dirty=false;display()}
+  requestAnimationFrame(tick);
+}
+controls();requestAnimationFrame(tick);
+
+</script>
+
+</body>
+</html>

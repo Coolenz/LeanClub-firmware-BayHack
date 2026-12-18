@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f3f6fa">
+  <title>MotionLab · 九轴运动工作台</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="mark.svg">
+</head>
+<body>
+<header><div class="wrap top">
+  <div class="brand"><img width="38" height="38" alt="" src="mark.svg">MotionLab</div>
+  <span class="descriptor">九轴运动工作台</span>
+  <div class="right actions">
+    <span id="status"><b class="led"></b><span id="statusText">设备未连接</span></span>
+    <button id="usb" class="primary"><i data-icon="usb"></i>USB 连接</button>
+    <button id="ble"><i data-icon="ble"></i>蓝牙连接</button>
+    <button id="disconnect" hidden><i data-icon="off"></i>断开连接</button>
+    <button id="update"><i data-icon="chip"></i><span>固件升级</span></button>
+  </div>
+</div></header>
+<main class="wrap">
+  <section class="workspace">
+    <section class="panel scene" id="scene">
+      <div class="row scenehead">
+        <h1>运动轨迹</h1>
+        <span id="source" class="tag">演示数据</span>
+        <div class="right switch" id="views"><button class="selected" data-view="3d">3D</button><button data-view="top">俯视</button><button data-view="side">侧视</button></div>
+        <button class="icon" id="full" title="展开视图" aria-label="展开视图"><i data-icon="full"></i></button>
+      </div>
+      <div id="stage">
+        <canvas id="path" aria-label="可拖动旋转的三维轨迹"></canvas>
+        <div class="coordinates" id="coords"></div>
+        <aside id="notice" hidden></aside>
+        <div class="tools">
+          <button id="in" title="放大" aria-label="放大"><i data-icon="plus"></i></button>
+          <button id="out" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button>
+          <button id="reset" title="重置视角" aria-label="重置视角"><i data-icon="target"></i></button>
+        </div>
+      </div>
+      <div class="row foot">
+        <label class="choice"><i data-icon="route"></i><select id="mode" aria-label="轨迹类型"><option value="p">位移轨迹</option><option value="q">朝向轨迹</option></select></label>
+        <button id="help" class="plain icon" title="轨迹说明" aria-label="轨迹说明"><i data-icon="help"></i></button>
+        <div class="right hint"><i data-icon="mouse"></i>拖动旋转 · 滚轮缩放</div>
+      </div>
+    </section>
+    <section class="panel readout">
+      <div class="row datahead"><h2>九轴数据</h2><span class="right hz"><i data-icon="signal"></i><span id="rate">50 Hz</span></span></div>
+      <div id="attitude"></div>
+      <div id="graphs"></div>
+    </section>
+  </section>
+  <section class="panel player">
+    <div class="row commands">
+      <button id="record"><span class="recordDot"></span><span id="recordText">开始记录</span></button>
+      <button id="live" class="plain" hidden><i data-icon="signal"></i>回到实时</button>
+      <span class="divider"></span>
+      <button id="clips" class="plain"><i data-icon="folder"></i><span id="clipName">示例 · 空间曲线</span><i data-icon="down"></i></button>
+      <div class="right row files">
+        <button id="load" class="plain"><i data-icon="import"></i>导入</button>
+        <button id="save" class="plain"><i data-icon="export"></i>导出</button>
+        <input id="json" type="file" accept=".json" hidden>
+      </div>
+    </div>
+    <div class="row transport">
+      <div class="row playbuttons">
+        <button id="back" class="icon plain" aria-label="回到起点" title="回到起点"><i data-icon="back"></i></button>
+        <button id="play" class="icon primary" aria-label="播放" title="播放"><i data-icon="play"></i></button>
+        <button id="loop" class="icon plain" aria-label="循环播放" title="循环播放" aria-pressed="false"><i data-icon="loop"></i></button>
+      </div>
+      <div class="scrub"><input type="range" min="0" max="16000" value="12500" step="1" id="seek" aria-label="回放位置"><div id="ticks"></div></div>
+      <div class="time"><strong id="current"></strong><span> / </span><span id="duration"></span></div>
+      <select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+    </div>
+  </section>
+  <footer class="row"><span id="footnote">演示使用模拟轨迹。实测位移由加速度积分估算，会随时间漂移。</span><span class="right" id="count"></span></footer>
+</main>
+<dialog id="modal">
+  <div class="row modalhead"><h2 id="modalTitle"></h2><button class="icon right plain" id="close" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <section id="library" hidden><p>记录保存在当前浏览器。导出 JSON 后，可在其他电脑回放。</p><div id="entries"></div></section>
+  <section id="exporter" hidden><p>JSON 可重新导入回放，CSV 用于表格和数据分析。</p><div class="row"><button id="jsonOut" class="primary">导出 JSON</button><button id="csvOut">导出 CSV</button></div></section>
+  <section id="explain" hidden>
+    <h3>位移轨迹</h3><p>开始实时采集后先静置约 1 秒。页面用四元数把加速度转到世界坐标系，估计并扣除重力与偏置，再积分得到短时相对位移。静止时速度归零，适合短动作对比，不能作为精准定位。演示曲线使用已知模拟位置。</p>
+    <h3>朝向轨迹</h3><p>显示传感器局部 X 轴在单位球面上的指向变化，直接来自四元数。转动而不平移时，建议选择此视图。</p>
+    <h3>接入 ESP32-S3</h3><p>默认 SCL 接 GPIO4，SDA 接 GPIO5，GND 共地。首次安装 MotionLab 后，选 USB 原生串口或蓝牙 MotionLab-S3。接收遥测时点击开始记录，结束后自动存入记录列表。</p>
+  </section>
+  <section id="firmware" hidden>
+    <p id="deviceInfo"></p>
+    <p>首次使用请通过原生 USB 运行项目内的「首次安装.cmd」。安装后可在这里升级，成功后设备会自动重启。</p>
+    <div id="otaForm">
+      <label>应用固件（motionlab.bin）<input id="bin" type="file" accept=".bin"></label>
+      <div id="keyBox">
+        <label>蓝牙升级密钥<input id="key" type="password" autocomplete="off" maxlength="64" placeholder="从有线连接获取，当前页临时保存"></label>
+        <div class="row"><button id="getKey">用 USB 读取密钥</button><button id="copyKey">复制密钥</button><button class="plain" id="clearKey">清除</button></div>
+      </div>
+      <progress id="progress" value="0" max="1"></progress>
+      <p id="otaStatus" role="status"></p>
+      <div class="row"><button id="startOTA" class="primary">开始升级</button><button id="cancelOTA" hidden>取消升级</button></div>
+    </div>
+  </section>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script src="motion.js"></script><script src="wire.js"></script><script src="visual.js"></script><script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,309 @@
+// Run with Node 24: node --test tests/protocol.test.js
+// No devices, browser, network or npm packages required.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {createHash, createHmac} = require('node:crypto');
+const {existsSync, readFileSync} = require('node:fs');
+const {resolve} = require('node:path');
+const Motion = globalThis.Motion = require('../web/motion.js');
+const DeviceLink = require('../web/wire.js');
+
+// Mirror main.c's 38-byte little-endian packet independently of Motion.decode.
+function packet() {
+  const b = Buffer.alloc(38);
+  b.writeUInt32LE(0xfedcba98);
+  b.writeUInt16LE(0xabcd, 4);
+  [32767, -32767, 2048, 0, -32767, 32767, -1234, 32767, -32767,
+    8192, -8192, 8192, -8192, -9000, 3100, 17999]
+    .forEach((x,i) => b.writeInt16LE(x, 6 + i*2));
+  return b;
+}
+
+test('decode signed axes, quaternion, degrees and invalid data', () => {
+  const b = packet();
+  const f = Motion.decode(b.toString('base64'));
+  assert.deepEqual(f, {
+    t:0xfedcba98, seq:0xabcd, a:[16,-16,2048*16/32767], g:[0,-2000,2000],
+    m:[-1234*(800/32767),800,-800], q:[.5,-.5,.5,-.5], r:[-90,31,179.99]
+  });
+  b.fill(0,24,32);
+  for(const bad of ['', '!', b.subarray(0,32).toString('base64'), b.toString('base64')]) {
+    assert.equal(Motion.decode(bad), undefined);
+  }
+});
+
+test('Tracker calibrates only while still, rotates to world axes and stops integrating on gaps', () => {
+  const tracker = new Motion.Tracker();
+  let ms = 0xfffffe00;
+  const q = [Math.SQRT1_2,0,0,Math.SQRT1_2];
+  function push(a=[0,0,1], g=[0,0,0], dt=20) {
+    ms = (ms + dt) >>> 0;
+    return tracker.push({t:ms,a,g,q});
+  }
+  assert.equal(push().t,0);
+  for(let i=0;i<20;i++) push();
+  push(undefined,[0,0,10]);
+  for(let i=0;i<39;i++) push();
+  assert.equal(tracker.ready,false);
+  const still = push();
+  assert.equal(still.t,61*20); // includes uint32 rollover
+  assert.deepEqual(still.p,[0,0,0]);
+  assert.equal(tracker.ready,true);
+  assert.equal(push(undefined,undefined,0),undefined);
+  const moving = push([.5,0,1]);
+  assert.ok(moving.p[1]>0 && Math.abs(moving.p[0])<1e-8);
+  assert.deepEqual(push([.5,0,1],undefined,500).p,moving.p);
+  assert.deepEqual(tracker.v,[0,0,0]);
+  push([.5,0,1]);
+  for(let i=0;i<12;i++) push();
+  assert.deepEqual(tracker.v,[0,0,0]);
+  assert.deepEqual(still.p,[0,0,0]); // earlier samples keep their own coordinates
+  tracker.reset();
+  assert.equal(tracker.ready,false);
+  assert.equal(push().t,0);
+});
+
+test('demo, JSON round-trip, invalid imports and all 20 CSV columns', () => {
+  const frames = Motion.demo();
+  const data = JSON.parse(JSON.stringify({format:'MotionLab-1',frames}));
+  const rows = Motion.validate(data);
+  assert.deepEqual(rows,data.frames);
+  assert.ok(rows.length>=100 && rows.at(-1).t>1000);
+  assert.ok(rows.some(f=>Math.hypot(...f.p)>0));
+  for(const f of rows) assert.ok(Math.abs(Math.hypot(...f.q)-1)<1e-6);
+  const lines = Motion.csv(rows).split(/\r?\n/);
+  assert.equal(lines.length,rows.length+1);
+  assert.equal(lines[0],'t_ms,ax_g,ay_g,az_g,gx_deg_s,gy_deg_s,gz_deg_s,mx_uT,my_uT,mz_uT,qw,qx,qy,qz,roll_deg,pitch_deg,yaw_deg,x_m,y_m,z_m');
+  const f = rows[1];
+  const actual = lines[2].split(',').map(Number);
+  assert.equal(actual.length,20);
+  [f.t,...f.a,...f.g,...f.m,...f.q,...f.r,...f.p].forEach((x,i)=>assert.ok(Math.abs(actual[i]-x)<1e-6));
+  const first = rows[0];
+  for(const bad of [[], [f], [first,first], [{...first,q:[0,0,0,0]}],
+    [{...first,m:[1,Infinity,0]}], [{...first,p:[1,2]}], Array(90001).fill(first)]) {
+    assert.throws(()=>Motion.validate({...data,frames:bad}));
+  }
+  assert.throws(()=>Motion.validate({format:'other',frames}));
+});
+
+const key = 'a3'.repeat(32); // test-only, never read from hardware
+const uuid = n=>'70f9000'+n+'-7b93-4e9c-a237-61ff9833ab10';
+const imagePath = ['../firmware/build/motionlab.bin','../release/motionlab.bin']
+  .map(p=>resolve(__dirname,p)).find(existsSync);
+function fixture() {
+  const bytes = Buffer.alloc(1643,0x9d);
+  bytes[0]=0xe9;
+  bytes.writeUInt16LE(9,12);
+  bytes.writeUInt32LE(256,28);
+  bytes.writeUInt32LE(0xabcd5432,32);
+  bytes.write('motionlab\0',80);
+  return bytes;
+}
+
+// Simulate just the firmware-facing protocol. Compute and check the digest,
+// offsets and BLE proof separately, using node:crypto instead of WebCrypto.
+async function connect(t,type,{mtu=20,fault=''}={}) {
+  const ble = type==='ble';
+  const state = {commands:[],frames:[],statuses:[],lost:0,maxWrite:0,received:[],completed:false};
+  let outgoing='', usb, notify, disconnected, subscribed=false, size, sha, offset, challenge, nonceIndex=0;
+  function reply(text) {
+    const data = Buffer.from(text+'\n');
+    for(let i=0;i<data.length;){
+      const n = Math.min(1+i%17,data.length-i);
+      const fragment=data.subarray(i,i+n);
+      if (ble) {
+        assert.ok(subscribed);
+        notify({target:{value:new DataView(fragment.buffer,fragment.byteOffset,n)}});
+      } else usb.enqueue(fragment);
+      i+=n;
+    }
+  }
+  function handle(line) {
+    const [cmd,a,b,c] = line.split(' ');
+    state.commands.push(cmd);
+    switch(cmd) {
+      case 'INFO':
+        return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing 5 4 ota_0 1 '+(ble?mtu:0));
+      case 'KEY':
+        return reply(ble?'ERR key':'KEY '+key);
+      case 'CHALLENGE':
+        assert.ok(ble);
+        challenge='0123456789abcdeffedcba98'+(++nonceIndex).toString(16).padStart(8,'0');
+        return reply('CHALLENGE '+challenge);
+      case 'BEGIN': {
+        size=Number(a); sha=b; offset=0; state.received=[];
+        assert.match(sha,/^[0-9a-f]{64}$/);
+        if(ble) {
+          assert.match(challenge,/^[a-f0-9]{32}$/);
+          assert.ok(!line.toLowerCase().includes(key));
+          const expected=createHmac('sha256',Buffer.from(key,'hex')).update([challenge,a,b].join(':')).digest('hex');
+          challenge=null;
+          if(c!==expected) return reply('ERR auth');
+        } else assert.equal(c,undefined);
+        return reply('ACK 0');
+      }
+      case 'DATA': {
+        assert.equal(a,String(offset));
+        const part = Buffer.from(b,'base64');
+        assert.equal(part.toString('base64'),b);
+        assert.ok(part.length>0 && part.length<=768);
+        offset+=part.length;
+        state.received.push(part);
+        if(fault==='offset') return reply('ACK '+(offset+1));
+        if(fault==='write') return reply('ERR write');
+        return reply('ACK '+offset);
+      }
+      case 'END':
+        assert.equal(offset,size);
+        assert.equal(createHash('sha256').update(Buffer.concat(state.received)).digest('hex'),sha);
+        if(fault==='verify') return reply('ERR verify');
+        state.completed=true;
+        return reply('DONE');
+      case 'ABORT':
+        return reply('OK');
+      case 'SILENT': return;
+      default: assert.fail('Unexpected command '+cmd);
+    }
+  }
+  async function write(value) {
+    if(ble) assert.ok(value.length<=mtu);
+    state.maxWrite=Math.max(state.maxWrite,value.length);
+    outgoing+=Buffer.from(value).toString('ascii');
+    const lines=outgoing.split('\n');
+    outgoing=lines.pop();
+    for(const line of lines) if(line) handle(line);
+  }
+  const device = {
+    addEventListener(event,cb){assert.equal(event,'gattserverdisconnected');disconnected=cb},
+    gatt:{
+      connected:false,
+      async connect(){this.connected=true;return this},
+      async getPrimaryService(id){assert.equal(id,uuid(1));return this},
+      async getCharacteristic(id) {
+        if(id===uuid(2)) return {writeValueWithResponse:write};
+        assert.equal(id,uuid(3));
+        return {
+          addEventListener(event,cb){assert.equal(event,'characteristicvaluechanged');notify=cb},
+          async startNotifications(){subscribed=true}
+        };
+      },
+      disconnect(){this.connected=false;disconnected()}
+    }
+  };
+  const fake = ble ? {bluetooth:{async requestDevice(opts) {
+    assert.deepEqual(opts.filters,[{services:[uuid(1)]}]);
+    return device;
+  }}} : {serial:{async requestPort(opts) {
+    assert.deepEqual(opts.filters,[{usbVendorId:0x303a,usbProductId:0x1001}]);
+    return {
+      async open(opts){assert.equal(opts.baudRate,115200)},
+      readable:new ReadableStream({start(controller){usb=controller}}),
+      writable:new WritableStream({write}),
+      async close(){state.portClosed=true}
+    };
+  }}};
+  const previous = Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  Object.defineProperty(globalThis,'navigator',{value:fake,configurable:true});
+  const link = new DeviceLink(f=>state.frames.push(f),s=>state.statuses.push(s),()=>state.lost++);
+  t.after(async()=>{
+    try {await link.close()} finally {Object.defineProperty(globalThis,'navigator',previous)}
+  });
+  const info = await link.open(type);
+  assert.deepEqual(info,{version:'1.2.3',status:'missing',sda:'5',scl:'4',slot:'ota_0',ble:true});
+  assert.deepEqual(state.statuses,['missing']);
+  return {link,state,reply,drop:()=>ble?device.gatt.disconnect():usb.close()};
+}
+
+for(const type of ['usb','ble']) {
+  test(type+' fragments, mixed status + sample, KEY permissions, close', async t=>{
+    const {link,state,reply}=await connect(t,type);
+    const frame = packet().toString('base64');
+    reply('M malformed\nS error\nM '+frame+'\r\nS ready\nM '+frame);
+    if(type==='ble') await assert.rejects(link.ask('KEY','KEY '),/ERR key/);
+    else assert.equal(await link.ask('KEY','KEY '),'KEY '+key);
+    assert.deepEqual(state.frames,[Motion.decode(frame),Motion.decode(frame)]);
+    assert.deepEqual(state.statuses,['missing','error','ready']);
+    await link.close();
+    if(type==='usb') assert.ok(state.portClosed);
+    assert.equal(state.lost,0);
+  });
+
+  test(type+' OTA verified payload, ACK offsets and completion',async t=>{
+    const {link,state}=await connect(t,type,{mtu:244});
+    const bytes = imagePath ? readFileSync(imagePath) : fixture();
+    t.diagnostic((imagePath || 'synthetic fixture')+' ('+bytes.length+' bytes)');
+    const progress=[];
+    await link.upgrade(bytes,key.toUpperCase(),p=>progress.push(p),()=>false);
+    assert.equal(state.completed,true);
+    assert.deepEqual(Buffer.concat(state.received),bytes);
+    assert.equal(progress.length,Math.ceil(bytes.length/768));
+    assert.equal(progress.at(-1),1);
+    assert.ok(progress.every((x,i)=>x>(progress[i-1]??0) && x<=1));
+    assert.equal(state.commands.includes('CHALLENGE'),type==='ble');
+    assert.equal(state.commands.at(-1),'END');
+    if(type==='ble') assert.equal(state.maxWrite,244);
+  });
+
+  test(type+' cancel after ACK sends ABORT and skips END',async t=>{
+    const {link,state}=await connect(t,type);
+    let cancelled=false;
+    await assert.rejects(link.upgrade(fixture(),key,()=>{cancelled=true},()=>cancelled),/取消/);
+    assert.deepEqual(state.commands.slice(-3),['BEGIN','DATA','ABORT']);
+    assert.equal(state.completed,false);
+    if(type==='ble') assert.equal(state.maxWrite,20);
+  });
+
+  test(type+' cancel after final chunk, before END, then retry',async t=>{
+    const {link,state}=await connect(t,type);
+    let last=0;
+    const bytes=fixture();
+    await assert.rejects(link.upgrade(bytes,key,p=>{last=p},()=>last===1),/取消/);
+    assert.deepEqual(Buffer.concat(state.received),bytes);
+    assert.equal(state.commands.at(-1),'ABORT');
+    assert.equal(state.commands.includes('END'),false);
+    assert.equal(state.completed,false);
+    await link.upgrade(bytes,key,()=>{},()=>false);
+    assert.equal(state.completed,true);
+  });
+
+  for (const [fault,reason] of [['offset',/偏移/],['write',/ERR write/],['verify',/ERR verify/]]) {
+    test(type+' aborts on '+fault+' failure',async t=>{
+      const {link,state}=await connect(t,type,{fault});
+      await assert.rejects(link.upgrade(fixture(),key,()=>{},()=>false),reason);
+      assert.equal(state.commands.at(-1),'ABORT');
+      assert.equal(state.commands.includes('END'),fault==='verify');
+      assert.equal(state.completed,false);
+    });
+  }
+  test(type+' timeout releases waiter, disconnect rejects pending command',async t=>{
+    const {link,state,drop}=await connect(t,type);
+    await assert.rejects(link.ask('SILENT','ACK ',10),/未响应/);
+    const pending=link.ask('SILENT','ACK ');
+    await assert.rejects(link.ask('INFO','INFO '),/忙/);
+    drop();
+    await assert.rejects(pending,/断开/);
+    assert.equal(state.lost,1);
+  });
+}
+
+test('BLE malformed key, incorrect proof, retry with a new challenge',async t=>{
+  const {link,state}=await connect(t,'ble');
+  const send=k=>link.upgrade(fixture(),k,()=>{},()=>false);
+  await assert.rejects(send('123'),/密钥/);
+  assert.deepEqual(state.commands,['INFO']);
+  await assert.rejects(send('cd'.repeat(32)),/ERR auth/);
+  assert.deepEqual(state.commands,['INFO','CHALLENGE','BEGIN']);
+  await send(key);
+  assert.equal(state.commands.filter(cmd=>cmd==='CHALLENGE').length,2);
+  assert.equal(state.completed,true);
+});
+
+test('rejects truncated, wrong chip, wrong project and oversized firmware before BEGIN',async t=>{
+  const {link,state}=await connect(t,'usb');
+  for(const bytes of [fixture().subarray(0,287), fixture().fill(0,0,1), fixture().fill(0,12,14),
+    fixture().fill(0,80,90), Buffer.concat([fixture(),Buffer.alloc(0x1f0000)])]) {
+    await assert.rejects(link.upgrade(bytes,'',()=>{},()=>false),/motionlab\.bin/);
+  }
+  assert.deepEqual(state.commands,['INFO']);
+});

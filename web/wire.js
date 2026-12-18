@@ -1,0 +1,133 @@
+class DeviceLink {
+  constructor(onFrame,onStatus,onLost) {
+    Object.assign(this,{onFrame,onStatus,onLost,partial:'',mtu:20,encoder:new TextEncoder(),decoder:new TextDecoder()});
+  }
+  async open(type){
+    this.type=type;
+    if(type==='usb'){
+      if(!navigator.serial) throw Error('请在电脑的 Chrome 或 Edge 中通过本地页面使用 USB');
+      this.port=await navigator.serial.requestPort({filters:[{usbVendorId:0x303a,usbProductId:0x1001}]});
+      await this.port.open({baudRate:115200,bufferSize:8192});
+      this.writer=this.port.writable.getWriter();
+      this.reader=this.port.readable.getReader();
+      this.readLoop();
+    }else{
+      if(!navigator.bluetooth) throw Error('当前浏览器未提供 Web Bluetooth，请用 Chrome 或 Edge 并开启蓝牙');
+      const uuid=n=>'70f9000'+n+'-7b93-4e9c-a237-61ff9833ab10';
+      this.device=await navigator.bluetooth.requestDevice({filters:[{services:[uuid(1)]}]});
+      this.device.addEventListener('gattserverdisconnected',()=>this.lost(),{once:true});
+      const gatt=await this.device.gatt.connect(), svc=await gatt.getPrimaryService(uuid(1));
+      this.rx=await svc.getCharacteristic(uuid(2));
+      this.tx=await svc.getCharacteristic(uuid(3));
+      this.tx.addEventListener('characteristicvaluechanged',e=>this.feed(e.target.value));
+      await this.tx.startNotifications();
+    }
+    await this.write('\n');
+    const info=await this.ask('INFO','INFO MotionLab ',4500);
+    const [,,version,status,sda,scl,slot,ble,mtu]=info.split(' ');
+    this.info={version,status,sda,scl,slot,ble:ble==='1'};
+    this.mtu=Math.min(244,Math.max(20,Number(mtu)||20));
+    return this.info;
+  }
+  async readLoop(){
+    try {
+      for(;;){
+        const {done,value}=await this.reader.read();
+        if(done) break;
+        this.feed(value);
+      }
+    } catch(e) {
+      if(!this.closed) console.warn('USB 流已中断',e.message);
+    } finally {
+      this.reader.releaseLock();
+      this.reader=null;
+      this.lost();
+    }
+  }
+  lost(){
+    if(this.closed) return;
+    this.close();
+    this.onLost();
+  }
+  async close(){
+    if(this.closed) return;
+    this.closed=true;
+    this.wait?.fail(Error('连接已断开'));
+    try {await this.reader?.cancel()} catch{}
+    try {this.writer?.releaseLock()} catch{}
+    try {await this.port?.close()} catch{}
+    if(this.device?.gatt.connected) this.device.gatt.disconnect();
+  }
+  feed(value){
+    this.partial+=this.decoder.decode(value,{stream:true});
+    const lines=this.partial.split('\n');
+    this.partial=lines.pop().slice(-300);
+    for(let line of lines){
+      line=line.trim();
+      if(line.startsWith('M ')){
+        const frame=Motion.decode(line.slice(2));
+        if(frame) this.onFrame(frame);
+      }else if(/^S (ready|missing|error)$/.test(line)) this.onStatus(line.slice(2));
+      else if(this.wait && line.startsWith('ERR ')) this.wait.fail(Error('设备返回 '+line));
+      else if(this.wait && line.startsWith(this.wait.prefix)) this.wait.ok(line);
+    }
+  }
+  async write(text){
+    const data=this.encoder.encode(text);
+    if(this.type==='usb') return this.writer.write(data);
+    for(let i=0;i<data.length;i+=this.mtu) await this.rx.writeValueWithResponse(data.subarray(i,i+this.mtu));
+  }
+  ask(cmd,prefix,timeout=10000){
+    if(this.wait || this.closed) return Promise.reject(Error('设备忙或已断开'));
+    return new Promise((resolve,reject)=>{
+      const done=(fn,v)=>{if(this.wait!==req)return;this.wait=null;clearTimeout(timer);fn(v)};
+      const req=this.wait={prefix,ok:v=>done(resolve,v),fail:e=>done(reject,e)};
+      const timer=setTimeout(()=>req.fail(Error('设备未响应，请确认已安装 MotionLab 固件')),timeout);
+      this.write(cmd+'\n').catch(req.fail);
+    });
+  }
+  async upgrade(bytes,secret,progress,cancel){
+    const hex=data=>Array.from(new Uint8Array(data),b=>b.toString(16).padStart(2,'0')).join('');
+    const size=bytes.length;
+    if(size<288 || size>0x1f0000 || bytes[0]!==0xe9 || bytes[12]!==9 || bytes[13]!==0 ||
+      new TextDecoder().decode(bytes.slice(80,90))!=='motionlab\0')
+      throw Error('请选择 ESP32-S3 的 motionlab.bin 应用固件');
+    const sha=hex(await crypto.subtle.digest('SHA-256',bytes));
+    let start='BEGIN '+size+' '+sha;
+    if(this.type==='ble'){
+      if(!/^[a-fA-F0-9]{64}$/.test(secret)) throw Error('请先用 USB 获取 64 位十六进制升级密钥');
+      const nonce=(await this.ask('CHALLENGE','CHALLENGE ')).split(' ')[1];
+      const k=Uint8Array.from(secret.match(/../g),x=>parseInt(x,16));
+      const key=await crypto.subtle.importKey('raw',k,{name:'HMAC',hash:'SHA-256'},false,['sign']);
+      const msg=this.encoder.encode(nonce+':'+size+':'+sha);
+      start+=' '+hex(await crypto.subtle.sign('HMAC',key,msg));
+    }
+    let started=false;
+    try {
+      // An explicit rejection has no session to cancel. A lost first ACK may
+      // leave an active writer on the device, so also abort on timeout.
+      const initial=await this.ask(start,'ACK ').catch(e=>{
+        started=!e.message.includes('ERR ');
+        throw e;
+      });
+      started=true;
+      if(initial!=='ACK 0') throw Error('起始偏移不匹配');
+      for(let i=0;i<size;){
+        if(cancel()) throw Error('升级已取消，保留当前固件');
+        const part=bytes.subarray(i,i+768);
+        const ack=await this.ask('DATA '+i+' '+btoa(String.fromCharCode(...part)),'ACK ');
+        i+=part.length;
+        if(ack!=='ACK '+i) throw Error('写入偏移不匹配');
+        progress(i/size);
+      }
+      if(cancel()) throw Error('升级已取消，保留当前固件');
+      await this.ask('END','DONE',15000);
+    } catch(e){
+      if(started && !this.closed){
+        try {await this.ask('\nABORT','OK',2500)} catch{}
+      }
+      throw e;
+    }
+  }
+}
+if(typeof module!=='undefined') module.exports=DeviceLink;
