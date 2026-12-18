@@ -23,12 +23,18 @@ ESP32-S3 九轴运动采集固件与 MotionLab 离线回放工具。用 I²C 接
 
 断电接线。电源请按手中模块的丝印和规格选取。[亚博 ESP32 教程](https://www.yahboom.net/study/IMU_Sensor/16751) 的接线表写 3V3，[同系列介绍](https://www.yahboom.net/study/IMU_Sensor/16737) 的引脚表写 5V。接入前确认 SDA 和 SCL 上拉到 3.3 V。若模块信号线上拉到 5 V，请加双向 I²C 电平转换，避免损坏 [ESP GPIO](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html)。保留 [GPIO19 和 GPIO20](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/gpio.html) 给原生 USB。
 
-传感器驱动参考工作区原厂 `ESP32/IIC/components/imu_module`。I²C 地址 `0x23`，总线 400 kHz，每 20 ms 尝试采集一帧。未检测到模块或读取失败时每秒重试。只读加速度、角速度、磁场、四元数和欧拉角，寄存器依次为 `04 / 0A / 10 / 16 / 26`。九轴版跳过气压计。程序保留模块已有的融合模式和校准值。
+传感器驱动参考亚博原厂 `ESP32/IIC/components/imu_module`。I²C 地址 `0x23`，从 1.0.2 开始总线使用 100 kHz，每 20 ms 尝试采集一帧。未检测到模块或读取失败时每秒重试。只读加速度、角速度、磁场、四元数和欧拉角，寄存器依次为 `04 / 0A / 10 / 16 / 26`。九轴版跳过气压计。程序保留模块已有的融合模式和校准值。
 
 1. 首次安装完成后关闭其他串口监视器，在网页点「USB 连接」并选择原生串口，或点「蓝牙连接」选择 MotionLab-S3。系统的蓝牙虚拟 COM 口不用于 BLE。
 2. 刚接入时静置约 1 秒，采集 40 个平稳样本以估计重力和静态偏差。实时数据稳定后再开始记录。记录时掉线会保存已收到的数据。
 3. 纯旋转动作建议看「朝向轨迹」。该视图将局部 X 轴按 WXYZ 四元数旋转，显示在单位球面上的方向，箭头反映模块姿态。绕 X 轴自转主要看横滚角。
 4. 「位移轨迹」采用机体到世界坐标的四元数约定，扣除初始静止时的平均加速度，经过阈值、速度衰减、静止速度归零和二次积分，得到短时相对位移。传感器噪声、安装方向、磁场和融合算法都会影响结果。它会漂移，不能用于准确定位或测距。演示用预设的三维位置，实测精度需要接线后验证。
+
+## 命令行采集
+
+关闭网页的 USB 连接，在项目根目录用装有 pyserial 的 Python 和 Node.js 24 运行 `python tools/capture.py --seconds 60`。选取多个设备之一时附加 `--port`。采集从首帧有效数据开始计时。原始帧、CSV、JSON、统计和独立回放页保存在 `recordings/`。导出失败后可用 `node tools/export_capture.js recordings/采集目录名` 重新生成。
+
+通过原生 USB 发送以换行结尾的 `DIAG` 可查看 SDA、SCL 电平、最近一次采集阶段与错误码、地址应答和寄存器原始字节。空闲时两条线应为高。若 `probe=263` 表示总线超时，请先断电检查引脚、供电、共地和上拉。若 `probe=261` 表示没有收到该地址的应答。
 
 ## 首次安装
 
@@ -50,4 +56,4 @@ ESP32-S3 九轴运动采集固件与 MotionLab 离线回放工具。用 I²C 接
 - `firmware/main/main.c` 负责原生 USB、命令分帧与采样。BLE 外设见 `link_ble.c`，升级逻辑见 `update.c`。两条链路共用换行分隔的 ASCII 命令。发送 `INFO` 后接收状态和以 `M ` 开头的 Base64 采样行。每帧 38 字节，按小端序存储毫秒时间戳、16 位序号、九个原始 int16、Q14 四元数和百分之一度的欧拉角。角速度显示为 °/s。
 - 在 ESP-IDF v5.5.4 终端进入 `firmware` 后执行 `idf.py build`。项目已指定目标 esp32s3。升级前在 CMakeLists.txt 修改 PROJECT_VER，便于检查版本。返回项目根目录执行 `python tools/package.py`，更新单文件网页、release 和压缩包。安装工具优先读取 `firmware/build`，其次读取 `release`。
 - `web/` 是原始网页。执行 `node --test tests/protocol.test.js` 测试协议和轨迹算法。ESP-IDF Python 执行 `python -B tools/test_device.py` 测试安装器。装有 GCC 的环境中运行 `python tests/test_sensor.py` 和 `python tests/test_update.py` 测试实际 C 代码，后者可使用发布包内的固件。装有 Chrome 和 Playwright 的 Python 环境运行 `python tests/viewer.py` 测试交互。
-- 本轮完成编译和离线测试。模拟串口、蓝牙、传感器和 Flash 不能验证开发板接线、射频、实际重启与实机回滚。
+- 已在 ESP32-S3 上验证通过原生 USB 从 1.0.1 的 ota_0 升级到 1.0.2 的 ota_1，自动重启后可读回新版本。BLE OTA 和异常回滚的测试覆盖来自离线模拟。

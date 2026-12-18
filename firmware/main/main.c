@@ -6,6 +6,7 @@
 #include "freertos/task.h"
 #include "freertos/stream_buffer.h"
 #include "driver/usb_serial_jtag.h"
+#include "driver/gpio.h"
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
@@ -60,6 +61,10 @@ static void command(bool ble, char *line)
                  CONFIG_MOTION_SCL, esp_ota_get_running_partition()->label, ble_ok,
                  ble ? link_ble_payload() : 0U);
         inputs[ble].streaming = true;
+    } else if (!ble && !strcmp(line, "DIAG") && !update_busy()) {
+        int n = snprintf(response, sizeof(response), "DIAG sda=%d scl=%d ",
+                         gpio_get_level(CONFIG_MOTION_SDA), gpio_get_level(CONFIG_MOTION_SCL));
+        sensor_diagnostics(response + n, sizeof(response) - n);
     } else if (!strcmp(line, "STOP")) {
         inputs[ble].streaming = false;
         strcpy(response, "OK");
@@ -140,9 +145,14 @@ void app_main(void)
         }
     }
     int64_t next_sample = 0, next_status = 0;
+    int64_t last_usb_us = -1000000;
     uint8_t chunk[1152];
     for (;;) {
-        bool connected = usb_serial_jtag_is_connected();
+        // A short gap in USB start-of-frame ticks during flash writes is not
+        // a physical disconnect. Keep the OTA session alive across that gap.
+        int64_t tick_us = esp_timer_get_time();
+        if (usb_serial_jtag_is_connected()) last_usb_us = tick_us;
+        bool connected = tick_us - last_usb_us < 400000;
         if (usb_present && !connected) {
             update_usb_lost();
             inputs[0] = (input_t){0};

@@ -26,7 +26,7 @@ static int i2c_new_master_bus(const i2c_master_bus_config_t *cfg, void **bus) {
     return ESP_OK;
 }
 static int i2c_master_bus_add_device(void *bus, const i2c_device_config_t *dev,void **imu) {
-    assert(bus==map && dev->device_address==0x23 && dev->scl_speed_hz==400000);
+    assert(bus==map && dev->device_address==0x23 && dev->scl_speed_hz==100000);
     *imu=map;
     return ESP_OK;
 }
@@ -35,7 +35,7 @@ static int i2c_master_probe(void *bus,int addr,int timeout) {
     assert(bus==map && addr==0x23 && timeout>0);
     return exists?ESP_OK:ESP_ERR_NOT_FOUND;
 }
-static int i2c_master_transmit_receive(void *dev,uint8_t *reg,size_t n,void *dst,size_t len,int timeout) {
+static int i2c_master_transmit_receive(void *dev,const uint8_t *reg,size_t n,void *dst,size_t len,int timeout) {
     assert(dev==map && n==1 && timeout>0 && *reg + len <= 0x32);
     calls++;
     if(*reg==fail_reg) return ESP_ERR_NOT_FOUND;
@@ -73,5 +73,8 @@ int main(void) {
     now+=1000000;
     memcpy(map+38,rpy,12);
     assert(sensor_poll(out) && out[0]==1);
+    char diag[175];
+    sensor_diagnostics(diag,sizeof(diag));
+    assert(strstr(diag,"stage=ready") && strstr(diag,"probe=0") && strstr(diag,"26:"));
     puts("PASS   I2C missing, 1 Hz probe, recovery, 5 registers, axes, quaternion, wrapped angles, I/O failure, NaN");
 }

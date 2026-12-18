@@ -1,6 +1,7 @@
 #include "sensor.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include "driver/i2c_master.h"
 #include "esp_timer.h"
@@ -16,6 +17,9 @@ static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t imu;
 static enum { ERROR_STATE, MISSING, READY } state = ERROR_STATE;
 static int64_t retry_us;
+static const char *stage = "init";
+static esp_err_t last_error;
+static uint8_t last_reg;
 
 const char *sensor_status(void)
 {
@@ -39,7 +43,7 @@ esp_err_t sensor_init(void)
     const i2c_device_config_t dev = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = IMU_ADDR,
-        .scl_speed_hz = 400000,
+        .scl_speed_hz = 100000,
     };
     err = i2c_master_bus_add_device(bus, &dev, &imu);
     if (err != ESP_OK) {
@@ -53,7 +57,34 @@ esp_err_t sensor_init(void)
 
 static bool read_reg(uint8_t reg, void *dst, size_t len)
 {
-    return i2c_master_transmit_receive(imu, &reg, 1, dst, len, TIMEOUT_MS) == ESP_OK;
+    stage = "read";
+    last_reg = reg;
+    last_error = i2c_master_transmit_receive(imu, &reg, 1, dst, len, TIMEOUT_MS);
+    return last_error == ESP_OK;
+}
+
+void sensor_diagnostics(char *out, size_t capacity)
+{
+    int used = snprintf(out, capacity, "stage=%s reg=%02x err=%d", stage,
+                        (unsigned)last_reg, (int)last_error);
+    if (!imu || used < 0 || (size_t)used >= capacity) return;
+    esp_err_t probe = i2c_master_probe(bus, IMU_ADDR, TIMEOUT_MS);
+    used += snprintf(out+used, capacity-used, " probe=%d", (int)probe);
+    if (probe != ESP_OK) return;
+    const uint8_t regs[] = {1, REG_ACCEL, REG_GYRO, REG_MAG, REG_QUAT, REG_EULER};
+    const uint8_t sizes[] = {3, 6, 6, 6, 16, 12};
+    uint8_t data[16];
+    for (size_t i=0; i<sizeof(regs) && (size_t)used+10+2*sizes[i]<capacity; ++i) {
+        esp_err_t e = i2c_master_transmit_receive(imu, &regs[i], 1, data, sizes[i], TIMEOUT_MS);
+        used += snprintf(out+used, capacity-used, " %02x:", (unsigned)regs[i]);
+        if (e != ESP_OK) {
+            used += snprintf(out+used, capacity-used, "!%d", (int)e);
+            continue;
+        }
+        for (int j=0; j<sizes[i]; ++j) {
+            used += snprintf(out+used, capacity-used, "%02x", (unsigned)data[j]);
+        }
+    }
 }
 
 static bool read_sample(uint8_t sample[32])
@@ -67,12 +98,16 @@ static bool read_sample(uint8_t sample[32])
     }
 
     // Reject zero, uninitialized or corrupted attitudes before quantization.
+    stage = "quat";
+    last_reg = REG_QUAT;
     float norm2 = 0;
     for (int i = 0; i < 4; ++i) norm2 += q[i] * q[i];
     if (!isfinite(norm2) || norm2 < 0.8f || norm2 > 1.2f) return false;
     int16_t attitude[7];
     const float scale = 16384.0f / sqrtf(norm2);
     for (int i = 0; i < 4; ++i) attitude[i] = (int16_t)lroundf(q[i] * scale);
+    stage = "euler";
+    last_reg = REG_EULER;
     for (int i = 0; i < 3; ++i) {
         if (!isfinite(rpy[i]) || fabsf(rpy[i]) > 6.3f) return false;
         float deg = rpy[i] * 57.2957795f;
@@ -90,7 +125,9 @@ bool sensor_poll(uint8_t out[32])
     if (state != READY) {
         if (esp_timer_get_time() < retry_us) return false;
         // The IDF probe treats a disconnected module as a normal NACK.
-        esp_err_t err = i2c_master_probe(bus, IMU_ADDR, TIMEOUT_MS);
+        stage = "probe";
+        last_reg = 0;
+        esp_err_t err = last_error = i2c_master_probe(bus, IMU_ADDR, TIMEOUT_MS);
         if (err != ESP_OK) {
             state = err == ESP_ERR_NOT_FOUND ? MISSING : ERROR_STATE;
             retry_us = esp_timer_get_time() + 1000000;
@@ -104,6 +141,7 @@ bool sensor_poll(uint8_t out[32])
         return false;
     }
     memcpy(out, sample, sizeof(sample));
+    stage = "ready";
     state = READY;
     return true;
 }
