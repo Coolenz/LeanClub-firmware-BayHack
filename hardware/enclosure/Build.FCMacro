@@ -19,14 +19,38 @@ hole=box(16,-d,-r,6,2*d,2*r)
 for y in [-d,d]:
     hole=hole.fuse(Part.makeCylinder(r,6,V(16,y,0),V(1,0,0)))
 shell=shell.cut(hole.removeSplitter())
+rim=[e for e in shell.Edges if e.BoundBox.XMin>19.999 and abs(e.CenterOfMass.y)<5.1 and abs(e.CenterOfMass.z)<2.1]
+shell=shell.makeChamfer(.42,rim)
 base=shell.common(box(-25,-15,-15,50,30,15))
 lid=shell.common(box(-25,-15,0,50,30,15))
+# Soft reveal at the split line
+soft_halves=[]
+for half in (base,lid):
+    edges=[e for e in half.Edges if abs(e.CenterOfMass.z)<1e-5 and abs(abs(e.CenterOfMass.y)-10)<1e-5 and e.Length>25]
+    soft_halves.append(half.makeFillet(.28,edges))
+base,lid=soft_halves
+# Graduated blind grip grooves. The roof remains closed.
+def slot(length,width,depth):
+    tool=box(-width/2,-length/2,-depth,width,length,depth+1)
+    tool=tool.makeFillet(width/2-.001,[e for e in tool.Edges if e.BoundBox.ZLength>1])
+    return tool.makeFillet(.09,[e for e in tool.Edges if abs(e.CenterOfMass.z+depth)<1e-6])
+for i,length in enumerate([3.4,5.6,7.8,5.6,3.4]):
+    tool=slot(length,.86,.32)
+    tool.rotate(V(),V(0,0,1),-24)
+    tool.translate(V(-12.4+i*1.95,0,10))
+    lid=lid.cut(tool)
 # Opposing flexible latches, with a through window and a recessed finger grip
 arms=[]
 for s in (-1,1):
     profile=[(6.85,9),(7.75,9),(7.75,-1.85),(9.25,-1.85),
              (9.25,-4.05),(7.75,-5.8),(6.85,-5.8)]
     arm=rib(-4,8,[(s*y,z) for y,z in profile])
+    for x in (-1.5,0,1.5):
+        tool=slot(1.52,.56,.21)
+        tool.rotate(V(),V(0,0,1),-24)
+        tool.rotate(V(),V(1,0,0),-90*s)
+        tool.translate(V(x,9.25*s,-2.97))
+        arm=arm.cut(tool)
     arms.append(arm)
     lid=lid.fuse(arm)
     roots=[e for e in lid.Edges if abs(e.CenterOfMass.y-s*6.85)<0.001 and e.CenterOfMass.z>8 and e.Length>7.9]
@@ -36,7 +60,7 @@ for s in (-1,1):
     window=window.makeFillet(0.35,[e for e in window.Edges if e.BoundBox.YLength>3.9])
     base=base.cut(window)
     recess=box(-6,9.12 if s==1 else -11.12,-6.6,12,2,4.65)
-    recess=recess.makeFillet(1.35,[e for e in recess.Edges if e.BoundBox.YLength>1.9])
+    recess=recess.makeFillet(2.05,[e for e in recess.Edges if e.BoundBox.YLength>1.9])
     base=base.cut(recess)
     # Side guides keep the ends aligned without retaining them
     for x in (-13,10):
@@ -49,14 +73,24 @@ lid=lid.fuse(tongue)
 base,lid=[p.removeSplitter() for p in (base,lid)]
 doc=App.newDocument('USB_C_Box')
 objs=[]
-for name,label,p,color in [('Base','下壳 | Base',base,(0.16,0.26,0.34)),('Cover','上盖 | Cover',lid,(0.76,0.86,0.89))]:
-    print(name,p.BoundBox,p.Volume,p.isValid(),len(p.Solids))
+for name,label,p,color in [('Base','下壳 | Base',base,(0.10,0.27,0.29)),('Cover','上盖 | Cover',lid,(0.94,0.93,0.88))]:
+    print(name,p.optimalBoundingBox(False),p.Volume,p.isValid(),len(p.Solids))
     assert p.isValid() and len(p.Solids)==1
     obj=doc.addObject('Part::Feature',name)
     obj.Label=label
     obj.Shape=p.Solids[0]
     if App.GuiUp:
         obj.ViewObject.ShapeColor=color
+        shades=[]
+        for face in obj.Shape.Faces:
+            c=face.CenterOfMass
+            tone=color
+            if name=='Cover' and abs(c.z-9.68)<.001 and c.x<-2 and abs(c.y)<4:
+                tone=(0.29,0.50,0.50)
+            if name=='Cover' and abs(c.y)>9.02 and abs(c.x)<4.1 and -4.2<c.z<-1.86:
+                tone=(0.93,0.51,0.19)
+            shades.append(tone)
+        obj.ViewObject.DiffuseColor=shades
         obj.ViewObject.DisplayMode='Shaded'
         obj.ViewObject.Deviation=0.12
     objs.append(obj)
