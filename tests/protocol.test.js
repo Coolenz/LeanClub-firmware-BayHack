@@ -191,7 +191,7 @@ async function connect(t,type,{mtu=20,fault='',modern=false}={}) {
     state.commands.push(cmd);
     switch(cmd) {
       case 'INFO':
-        return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing 5 4 ota_0 1 '+(ble?mtu:0)+(modern?' V2':''));
+        return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing '+(modern?'17 16':'5 4')+' ota_0 1 '+(ble?mtu:0)+(modern?' V2':''));
       case 'STREAM':
         assert.equal(line,'STREAM 2');
         return reply('M '+packet().toString('base64')+'\nM2 '+v2+'\nOK 2\nM2 '+v2+'\nM '+packet().toString('base64'));
@@ -280,7 +280,7 @@ async function connect(t,type,{mtu=20,fault='',modern=false}={}) {
     try {await link.close()} finally {Object.defineProperty(globalThis,'navigator',previous)}
   });
   const info = await link.open(type);
-  assert.deepEqual(info,{version:'1.2.3',status:'missing',sda:'5',scl:'4',slot:'ota_0',ble:true});
+  assert.deepEqual(info,{version:'1.2.3',status:'missing',sda:modern?'17':'5',scl:modern?'16':'4',slot:'ota_0',ble:true});
   assert.deepEqual(state.statuses,['missing']);
   return {link,state,reply,drop:()=>ble?device.gatt.disconnect():usb.close()};
 }

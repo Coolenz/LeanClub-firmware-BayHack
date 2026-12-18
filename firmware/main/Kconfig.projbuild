@@ -1,10 +1,10 @@
 menu "MotionLab sensor"
 config MOTION_SDA
     int "SDA GPIO"
-    default 5
+    default 17
     range 0 48
 config MOTION_SCL
     int "SCL GPIO"
-    default 4
+    default 16
     range 0 48
 endmenu

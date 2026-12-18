@@ -14,7 +14,7 @@ typedef struct {
 } i2c_master_bus_config_t;
 typedef struct { int dev_addr_length,device_address,scl_speed_hz; } i2c_device_config_t;
 enum {ESP_OK=0, ESP_ERR_INVALID_ARG, ESP_ERR_NOT_FOUND, ESP_ERR_TIMEOUT, I2C_NUM_0=0,
-      CONFIG_MOTION_SDA=5, CONFIG_MOTION_SCL=4, I2C_CLK_SRC_DEFAULT=0, I2C_ADDR_BIT_LEN_7=7};
+      CONFIG_MOTION_SDA=17, CONFIG_MOTION_SCL=16, I2C_CLK_SRC_DEFAULT=0, I2C_ADDR_BIT_LEN_7=7};
 static int64_t now;
 static int calls,probes,exists,fail_reg,writes,fail_write,bus_timeout;
 static uint8_t map[64];
@@ -27,12 +27,13 @@ enum { GPIO_MODE_INPUT=1, GPIO_PULLUP_ENABLE=1, GPIO_PULLDOWN_DISABLE=0, GPIO_IN
 #define pdMS_TO_TICKS(t) (t)
 #define vTaskDelay(t) (now+=(t)*1000)
 static int gpio_config(const gpio_config_t *pins) {
-    assert(pins->pin_bit_mask==48 && pins->mode==GPIO_MODE_INPUT && pins->pull_up_en==1);
+    assert(pins->pin_bit_mask==((1ULL<<17) | (1ULL<<16)));
+    assert(pins->mode==GPIO_MODE_INPUT && pins->pull_up_en==1);
     return ESP_OK;
 }
 static int gpio_get_level(int pin) { return pin==CONFIG_MOTION_SDA; }
 static int i2c_new_master_bus(const i2c_master_bus_config_t *cfg, void **bus) {
-    assert(cfg->sda_io_num==5 && cfg->scl_io_num==4);
+    assert(cfg->sda_io_num==17 && cfg->scl_io_num==16);
     *bus=map;
     return ESP_OK;
 }

@@ -15,7 +15,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import capture
 
-INFO = b'INFO MotionLab test ready 5 4 ota_0 1 0'
+INFO = b'INFO MotionLab test ready 17 16 ota_0 1 0'
+LEGACY_INFO = b'INFO MotionLab test ready 5 4 ota_0 1 0'
 SENSOR = [0, 0, 2048, 0, 0, 0, 400, 0, 0, 16384, 0, 0, 0, 0, 0, 0]
 
 
@@ -40,6 +41,7 @@ class CaptureTest(unittest.TestCase):
             capture.capture('TEST', 1, 3, Path(tmp))
             self.commands = [c.args[0] for c in port.write.call_args_list]
             folder, = Path(tmp).iterdir()
+            self.session = json.loads((folder / 'session.json').read_text(encoding='utf8'))
             self.clip = json.loads((folder / 'capture.json').read_text(encoding='utf8'))
             self.summary = json.loads((folder / 'summary.json').read_text(encoding='utf8'))
             self.csv = (folder / 'capture.csv').read_text(encoding='utf-8-sig').splitlines()
@@ -58,6 +60,7 @@ class CaptureTest(unittest.TestCase):
             frame(t+1000001, 95, 100, x=95)
         ])
         self.assertEqual(self.commands, [b'\nSTOP\nINFO\n', b'STREAM 2\n', b'STOP\n'])
+        self.assertEqual((self.session['sda'], self.session['scl']), (17, 16))
         self.assertEqual(self.clip['quality']['link'], dict(frames=97, duplicates=1, crc=1,
                          outOfOrder=1, malformed=1, missing=1, gaps=1))
         self.assertEqual(self.clip['frames'][1]['t'], 20.001)
@@ -75,7 +78,8 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(report['deviceWindow']['delta']['skip'], 1)
 
     def test_legacy_wraps(self):
-        self.record([INFO, legacy(0xfffffff0, 65535), *[legacy(4+i*20, i) for i in range(50)]])
+        self.record([LEGACY_INFO, legacy(0xfffffff0, 65535), *[legacy(4+i*20, i) for i in range(50)]])
+        self.assertEqual((self.session['sda'], self.session['scl']), (5, 4))
         self.assertNotIn(b'STREAM 2\n', self.commands)
         self.assertEqual(self.summary['hz'], 50)
         self.assertEqual(self.summary['missing'], 0)
@@ -92,11 +96,23 @@ class CaptureTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'STREAM 2'):
             self.record([INFO + b' V2', b'ERR STREAM'])
 
+    def test_pin_validation(self):
+        for pins in (b'17 17', b'17 22', b'49 16', b'17 -1', b'a 16', b''):
+            with self.subTest(pins=pins), self.assertRaisesRegex(RuntimeError, '引脚'):
+                self.record([INFO.replace(b'17 16', pins)])
+
     def test_diagnosis(self):
+        with patch.object(capture, 'time') as clock:
+            clock.monotonic.side_effect = [0, 0, 0, 4, 4, 4]
+            with self.assertRaisesRegex(RuntimeError, r'SCL \(GPIO16\)'):
+                self.record([INFO.replace(b'ready', b'error') + b' V2', b'OK 2',
+                             b'DIAG sda=1 scl=0 stage=probe err=263 probe=263'])
+
+    def test_legacy_diagnosis(self):
         with patch.object(capture.serial, 'Serial') as serial:
             port = serial.return_value
             port.readline.side_effect = [b'S error', b'DIAG sda=1 scl=0 stage=probe err=263 probe=263']
-            message = capture.bus_diagnosis(port)
+            message = capture.bus_diagnosis(port, *capture.bus_pins(LEGACY_INFO.decode().split()))
             self.assertIn('SCL (GPIO4)', message)
             self.assertNotIn('GPIO5', message)
             port.write.assert_called_once_with(b'DIAG\n')

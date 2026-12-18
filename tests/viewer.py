@@ -19,7 +19,7 @@ MOCK_USB = """
     readable:new ReadableStream({start(c){out=c}}),
     writable:new WritableStream({write(value){
       const line=new TextDecoder().decode(value).trim();
-      if(line==='INFO')push('INFO MotionLab 1.0.1 missing 5 4 ota_0 1 0'+(modern?' V2':''));
+      if(line==='INFO')push(modern?'INFO MotionLab 1.1.1 missing 17 16 ota_0 1 0 V2':'INFO MotionLab 1.0.1 missing 5 4 ota_0 1 0');
       if(line==='STREAM 2')push('OK 2');
       if(line==='KEY')push('KEY '+'cd'.repeat(32));
       if(line==='STOP')push('OK');
@@ -127,6 +127,9 @@ def check(page):
     page.evaluate(MOCK_USB, True)  # Serial.open() provides fresh streams on reconnection.
     click('usb')
     wait("isLive && link.info")
+    wait("$('notice').textContent.includes('SDA 接 GPIO17') && $('notice').textContent.includes('SCL 接 GPIO16')")
+    click('busCheck')
+    wait("$('notice').textContent.includes('SCL (GPIO16)')")
     page.evaluate("pushLines", ['T hz=100 mode=sent health=pass ok=100 fail=1 skip=2 overflow=3 usb=4 ble=5 repeat=6',
                                *[sample(i) for i in range(90)]])
     wait("tracker.ready && !$('record').disabled && $('qualityTitle').textContent.includes('六轴命令已发送')")

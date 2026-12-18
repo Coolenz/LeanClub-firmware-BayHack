@@ -50,7 +50,18 @@ def parse_telemetry(row):
     return values
 
 
-def bus_diagnosis(port):
+def bus_pins(info):
+    """INFO reports SDA first, then SCL, independently of the stream version."""
+    if len(info) < 7 or not all(value.isdecimal() for value in info[4:6]):
+        raise RuntimeError('设备 INFO 中的 SDA、SCL 引脚缺失或格式异常')
+    sda, scl = map(int, info[4:6])
+    # The ESP32-S3 GPIO mask excludes GPIO22 through GPIO25.
+    if sda == scl or any(pin > 48 or 22 <= pin <= 25 for pin in (sda, scl)):
+        raise RuntimeError(f'设备 I²C 引脚无效，SDA GPIO{sda}、SCL GPIO{scl}')
+    return sda, scl
+
+
+def bus_diagnosis(port, sda, scl):
     """Read the wiring snapshot without resetting the bus or changing the IMU."""
     port.write(b'DIAG\n')
     until = time.monotonic() + 1
@@ -59,7 +70,7 @@ def bus_diagnosis(port):
         if row.startswith('ERR '):
             break
         if row.startswith('DIAG '):
-            low = [name for key, name in [('scl=0','SCL (GPIO4)'), ('sda=0','SDA (GPIO5)')]
+            low = [name for key, name in [('scl=0', f'SCL (GPIO{scl})'), ('sda=0', f'SDA (GPIO{sda})')]
                    if key in row.split()]
             if low:
                 return row + '\n' + '、'.join(low) + ' 为低电平，请断电检查接线、供电和共地。'
@@ -93,7 +104,7 @@ def capture(port, seconds, wait, folder):
                         raise RuntimeError('未收到 STREAM 2 确认，无法采集微秒数据')
                     message = f'未收到有效 IMU 数据，状态 {last_status or "无握手"}，拒收 {rejected}'
                     if info and last_status in ('missing', 'error'):
-                        message += '\n' + bus_diagnosis(s)
+                        message += '\n' + bus_diagnosis(s, sda, scl)
                     raise RuntimeError(message.rstrip())
                 if first is not None and (now-first > seconds+3 or now-last > 3):
                     reason = 'timeout'
@@ -106,8 +117,7 @@ def capture(port, seconds, wait, folder):
                         break
                     info = row.decode('ascii').split()
                     print(' '.join(info))
-                    if len(info)<7 or info[4:6] != ['5','4']:
-                        raise RuntimeError('设备引脚不匹配，要求 SDA 5、SCL 4')
+                    sda, scl = bus_pins(info)
                     last_status = info[3]
                     v2 = waiting_ack = 'V2' in info[9:]
                     if v2:
@@ -153,7 +163,7 @@ def capture(port, seconds, wait, folder):
                     path.mkdir(exist_ok=False,parents=True)
                     out = (path/'frames.txt').open('xb')
                     meta = {'port':port,'started':datetime.now().astimezone().isoformat(),
-                            'durationRequested_s':seconds,'firmware':info[2],'sda':5,'scl':4,
+                            'durationRequested_s':seconds,'firmware':info[2],'sda':sda,'scl':scl,
                             'slot':info[6],'transport':'USB','protocol':2 if v2 else 1}
                     (path/'session.json').write_text(json.dumps(meta,indent=2),encoding='utf8')
                     print('开始记录',path, '初始原始值', values)

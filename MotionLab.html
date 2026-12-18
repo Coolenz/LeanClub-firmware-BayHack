@@ -162,7 +162,7 @@ dialog progress{display:block;margin-top:16px;width:100%;accent-color:var(--blue
   <section id="explain" hidden>
     <h3>位移轨迹</h3><p>开始实时采集后先静置约 1 秒。页面用四元数把加速度转到世界坐标系，估计并扣除重力与偏置，再积分得到短时相对位移。静止时速度归零，适合短动作对比，不能作为精准定位。演示曲线使用已知模拟位置。</p>
     <h3>朝向轨迹</h3><p>显示传感器局部 X 轴在单位球面上的指向变化，直接来自四元数。转动而不平移时，建议选择此视图。</p>
-    <h3>接入 ESP32-S3</h3><p>默认 SCL 接 GPIO4，SDA 接 GPIO5，GND 共地。首次安装 MotionLab 后，选 USB 原生串口或蓝牙 MotionLab-S3。接收遥测时点击开始记录，结束后自动存入记录列表。</p>
+    <h3>接入 ESP32-S3</h3><p>固件 1.1.1 默认 SCL 接 GPIO16，SDA 接 GPIO17，GND 共地。接线前先断电。使用 USB 原生串口或蓝牙 MotionLab-S3 连接，在「固件升级」中可核对设备实际引脚。收到数据后点击开始记录，结束后自动存入记录列表。</p>
   </section>
   <section id="firmware" hidden>
     <p id="deviceInfo"></p>

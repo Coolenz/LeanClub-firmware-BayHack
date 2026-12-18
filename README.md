@@ -17,11 +17,13 @@ ESP32-S3 九轴运动采集固件与 MotionLab 离线回放工具。用 I²C 接
 
 | 九轴模块 | ESP32-S3 默认引脚 |
 |---|---|
-| SCL | GPIO4 |
-| SDA | GPIO5 |
+| SCL | GPIO16 |
+| SDA | GPIO17 |
 | GND | GND |
 
-断电接线。电源请按手中模块的丝印和规格选取。[亚博 ESP32 教程](https://www.yahboom.net/study/IMU_Sensor/16751) 的接线表写 3V3，[同系列介绍](https://www.yahboom.net/study/IMU_Sensor/16737) 的引脚表写 5V。接入前确认 SDA 和 SCL 上拉到 3.3 V。若模块信号线上拉到 5 V，请加双向 I²C 电平转换，避免损坏 [ESP GPIO](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html)。保留 [GPIO19 和 GPIO20](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/gpio.html) 给原生 USB。
+从 1.1.1 起默认使用 GPIO16 和 GPIO17。断电后再换线，电源和地线保持原接法。用 `INFO` 检查正在运行的固件，状态后的两个数字依次是 SDA、SCL，新配置为 `17 16`。已有构建目录请同步修改 `sdkconfig` 中的 `CONFIG_MOTION_SDA=17` 和 `CONFIG_MOTION_SCL=16`，或通过 `idf.py menuconfig` 修改。
+
+电源请按手中模块的丝印和规格选取。[亚博 ESP32 教程](https://www.yahboom.net/study/IMU_Sensor/16751) 的接线表写 3V3，[同系列介绍](https://www.yahboom.net/study/IMU_Sensor/16737) 的引脚表写 5V。接入前确认 SDA 和 SCL 上拉到 3.3 V。若模块信号线上拉到 5 V，请加双向 I²C 电平转换，避免损坏 [ESP GPIO](https://docs.espressif.com/projects/esp-faq/en/latest/hardware-related/hardware-design.html)。保留 [GPIO19 和 GPIO20](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/peripherals/gpio.html) 给原生 USB。
 
 传感器驱动参考亚博原厂 `ESP32/IIC/components/imu_module`。I²C 地址 `0x23`，总线使用 100 kHz。加速度、角速度、磁场、四元数和欧拉角的寄存器依次为 `04 / 0A / 10 / 16 / 26`。九轴版跳过气压计。
 
@@ -90,4 +92,5 @@ V2 每秒发送 `S` 状态及 `T` 统计。也可发送 `STATS` 查询。除当�
 - `firmware/main/main.c` 处理 USB、命令和 BLE 发送。`acquisition.c` 连接采样任务、定时器和独立读指针。`telemetry.c` 实现采样率判断、缓存、编码及 CRC。BLE 外设见 `link_ble.c`，升级逻辑见 `update.c`。
 - 在 ESP-IDF v5.5.4 终端进入 `firmware` 后执行 `idf.py build`。项目已指定目标 esp32s3。升级前在 CMakeLists.txt 修改 PROJECT_VER，便于检查版本。返回项目根目录执行 `python tools/package.py`，更新单文件网页、release 和压缩包。安装工具优先读取 `firmware/build`，其次读取 `release`。
 - `web/` 是原始网页。执行 `node --test tests/protocol.test.js` 测试协议和轨迹算法。ESP-IDF Python 执行 `python -B tools/test_device.py` 和 `python -B tests/test_capture.py` 测试安装器和采集导出。装有 GCC 的环境中运行 `python tests/test_sensor.py`、`python tests/test_telemetry.py` 和 `python tests/test_update.py` 测试实际 C 代码。装有 Chrome 和 Playwright 的 Python 环境运行 `python tests/viewer.py` 测试交互。
-- 已在 ESP32-S3 上通过原生 USB 从 1.0.1 依次升级至 1.0.2、1.0.3、1.1.0，自动重启后读回各版本。1.1.0 已实测 USB 与 BLE 同时订阅 V2 状态，开始 OTA 后暂停、取消后恢复。实测时 SCL 持续低电平，未收到有效 IMU 数据。100 Hz 判定、六轴配置、完整 BLE OTA 和异常回滚的覆盖来自离线测试。
+- 已在 ESP32-S3 上通过原生 USB 从 1.0.1 依次升级至 1.0.2、1.0.3、1.1.0、1.1.1，自动重启后读回各版本。已实测 USB 与 BLE 同时订阅 V2 状态，开始 OTA 后暂停、取消后恢复。完整 BLE OTA 和异常回滚的覆盖来自离线测试。
+- 1.1.1 接线实测中，GPIO16 和 GPIO17 释放后各有 16/16 次高电平，IMU 地址应答正常。一次 20 秒 USB 采集收到 954 帧，100 Hz 试采后回退到 50 Hz，出现一次时间缺口。该段磁场三轴均为零，不能据此确认九轴读数正常。另一次 USB、BLE 并发测试中，590 个共有序号的帧内容完全一致，期间两次出现四元数校验失败（`stage=quat`），随后恢复。实测结果仅描述本次硬件与接线。
