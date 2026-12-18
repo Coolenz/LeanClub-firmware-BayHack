@@ -1,0 +1,3 @@
+*.step -text -whitespace
+*.FCStd binary
+*.png binary

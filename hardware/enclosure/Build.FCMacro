@@ -1,0 +1,71 @@
+import FreeCAD as App, Part, MeshPart, math, os
+V=App.Vector
+folder=os.path.dirname(os.path.abspath(__file__))
+L,W,H=40.,20.,20.
+wall,R=1.5,4.
+portW,portH=10.,4.
+def box(x,y,z,a,b,c):
+    return Part.makeBox(a,b,c,V(x,y,z))
+def rounded(t):
+    b=box(t-L/2,t-W/2,t-H/2,L-2*t,W-2*t,H-2*t)
+    return b.makeFillet(R-t,b.Edges)
+def rib(x,width,points):
+    v=[V(x,y,z) for y,z in points]
+    return Part.Face(Part.makePolygon(v+[v[0]])).extrude(V(width,0,0))
+shell=rounded(0).cut(rounded(wall))
+r=portH/2
+d=portW/2-r
+hole=box(16,-d,-r,6,2*d,2*r)
+for y in [-d,d]:
+    hole=hole.fuse(Part.makeCylinder(r,6,V(16,y,0),V(1,0,0)))
+shell=shell.cut(hole.removeSplitter())
+base=shell.common(box(-25,-15,-15,50,30,15))
+lid=shell.common(box(-25,-15,0,50,30,15))
+# Four cantilever hooks. The first 6 mm flex inside the upper housing.
+for x in (-10,10):
+    for s in (-1,1):
+        profile=[(7.05,9),(8.15,9),(8.15,-1.25),(8.85,-1.6),(8.85,-1.85),(8.10,-3.05),(7.05,-3.05)]
+        arm=rib(x-2.2,4.4,[(s*y,z) for y,z in profile])
+        lid=lid.fuse(arm)
+        base=base.cut(box(x-2.5,8 if s==1 else -9.15,-2.8,5,1.15,1.6))
+# A tapered locating tongue at the closed end
+tongue=rib(-3,6,[(-19,1.5),(-17.15,1.5),(-17.15,-1.6),(-17.95,-1.6),(-18.25,-1.1),(-18.25,0.3),(-19,0.3)])
+tongue.rotate(V(),V(0,0,1),-90)
+lid=lid.fuse(tongue)
+base,lid=[p.removeSplitter() for p in (base,lid)]
+doc=App.newDocument('USB_C_Box')
+objs=[]
+for name,label,p,color in [('Base','下壳 | Base',base,(0.16,0.26,0.34)),('Cover','上盖 | Cover',lid,(0.76,0.86,0.89))]:
+    print(name,p.BoundBox,p.Volume,p.isValid(),len(p.Solids))
+    assert p.isValid() and len(p.Solids)==1
+    obj=doc.addObject('Part::Feature',name)
+    obj.Label=label
+    obj.Shape=p.Solids[0]
+    if App.GuiUp:
+        obj.ViewObject.ShapeColor=color
+        obj.ViewObject.DisplayMode='Shaded'
+        obj.ViewObject.Deviation=0.12
+    objs.append(obj)
+    print('watertight',MeshPart.meshFromShape(Shape=obj.Shape,LinearDeflection=0.02,AngularDeflection=0.12,Relative=False).isSolid())
+overlap=base.common(lid).Volume
+print('overlap',overlap)
+assert overlap<1e-6
+doc.recompute()
+if App.GuiUp:
+    import FreeCADGui as Gui
+    view=Gui.activeDocument().activeView()
+    view.setCameraOrientation(App.Rotation(V(),V(0,0,1),V(1.25,-1.7,1.05),'ZYX'))
+    view.fitAll()
+    Gui.updateGui()
+
+    Part.export(objs,folder+'/USB_C_Box.step')
+    view.saveImage(folder+'/Assembly.png',1200,900,'Current')
+    objs[1].Placement=App.Placement(V(0,0,12),App.Rotation())
+    doc.recompute()
+    view.fitAll()
+    Gui.updateGui()
+    view.saveImage(folder+'/Exploded.png',1200,1000,'Current')
+    objs[1].Placement=App.Placement()
+    doc.recompute()
+    view.fitAll()
+    doc.saveAs(folder+'/USB_C_Box.FCStd')
