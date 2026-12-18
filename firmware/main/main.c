@@ -81,10 +81,11 @@ static void command(bool ble, char *line)
     char response[240] = {0};
     bool restart = false;
     if (!strcmp(line, "INFO")) {
-        snprintf(response, sizeof(response), "INFO MotionLab %s %s %d %d %s %d %u V2%s BLOCK=%u",
+        snprintf(response, sizeof(response), "INFO MotionLab %s %s %d %d %s %d %u V2%s BLOCK=%u PROJECT=%s LEAN_OTA",
                  esp_app_get_description()->version, acquisition_status(), CONFIG_MOTION_SDA,
                  CONFIG_MOTION_SCL, esp_ota_get_running_partition()->label, ble_ok,
-                 ble ? link_ble_payload() : 0U, ble ? " IDEM1" : "", (unsigned)UPDATE_BLOCK_BYTES);
+                 ble ? link_ble_payload() : 0U, ble ? " IDEM1" : "", (unsigned)UPDATE_BLOCK_BYTES,
+                 esp_app_get_description()->project_name);
         if (!inputs[ble].streaming) subscribe(ble, MOTION_V1);
     } else if (!strcmp(line, "STREAM 2") && !update_busy()) {
         subscribe(ble, MOTION_V2);

@@ -174,8 +174,12 @@ static const char *open_image(void)
         p->image.chip_id != ESP_CHIP_ID_ESP32S3 ||
         p->first.data_len < sizeof(esp_app_desc_t) ||
         p->app.magic_word != ESP_APP_DESC_MAGIC_WORD) return "image";
-    if (strncmp(p->app.project_name, esp_app_get_description()->project_name,
-                sizeof(p->app.project_name)) != 0) return "project";
+    // The bridge accepts the original ID and its single named successor.
+    const char *running = esp_app_get_description()->project_name;
+    if (strncmp(p->app.project_name, running, sizeof(p->app.project_name)) != 0 &&
+        !(strcmp(running, "motionlab") == 0 &&
+          strncmp(p->app.project_name, "leanclub_lab", sizeof(p->app.project_name)) == 0))
+        return "project";
     // Sector-by-sector erase avoids a long stall on the BLE connection.
     if (esp_ota_begin(transfer.target, OTA_WITH_SEQUENTIAL_WRITES,
                       &transfer.handle) != ESP_OK) return "begin";

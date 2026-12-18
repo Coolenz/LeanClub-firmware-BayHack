@@ -117,6 +117,15 @@ def exercise(d):
         d.packet(0, bad, "ERR " + err)
         assert not d.busy and not d.begins
 
+    # Only the exact successor ID may cross the legacy project boundary.
+    for name, allowed in [(b"leanclub_lab_fake", False), (b"leanclub_lab", True)]:
+        prefix = bytearray(IMAGE[:288])
+        prefix[80:112] = name.ljust(32, bytes(1))
+        d.send(BEGIN, "ACK 0")
+        d.packet(0, prefix, None if allowed else "ERR project")
+        assert d.open == allowed
+        d.send("ABORT", "OK")
+
     for failure, err in [("pending", "begin"), ("write", "write")]:
         d.fail = failure
         d.send(BEGIN, "ACK 0")
