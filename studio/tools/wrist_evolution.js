@@ -757,7 +757,7 @@ O1（仅改选择逻辑、不启用局部节律回退）在这些组仍为 0；O
 |---|---:|---:|---:|---:|---:|
 ${errRows}
 
-评价：O2 将总绝对误差从 62 降至 ${summary.O2.provisional.absTotal}，MAE ${summary.O2.provisional.mae}（下降 ${((1 - summary.O2.provisional.mae / summary.O0.provisional.mae) * 100).toFixed(1)}%），±1 率 ${(summary.O2.provisional.within1Rate * 100).toFixed(1)}%；完全吻合 ${summary.O2.provisional.exact}/35（目标 ≥23/35 未达，仍差 ${23 - summary.O2.provisional.exact} 组）。剩余过计集中在：高位下拉第 7/8/10 组各 +2（无同步视频，人工计数与规则脉冲序列冲突，待人工确认），卧推第 9/11 组各 +2，俯身划船第 5 组 +3；上述最后一组在同步视频（V10）自动姿态估计中为 9 次，与人工 8 次也不一致，需人眼复核。R2 未达到实时 MAE 下降 25% 目标（${summary.R2.provisional.mae} vs ${summary.R0.provisional.mae}），保持 V2.2 为默认。
+评价：O2 将总绝对误差从 62 降至 ${summary.O2.provisional.absTotal}，MAE ${summary.O2.provisional.mae}（下降 ${((1 - summary.O2.provisional.mae / summary.O0.provisional.mae) * 100).toFixed(1)}%），±1 率 ${(summary.O2.provisional.within1Rate * 100).toFixed(1)}%；完全吻合 ${summary.O2.provisional.exact}/35（目标 ≥23/35 未达，仍差 ${23 - summary.O2.provisional.exact} 组）。剩余过计集中在：高位下拉第 7/8/10 组各 +2（无同步视频，人工计数与规则脉冲序列冲突，待人工确认），卧推第 9/10 组各 +1、第 11 组 +2，俯身划船第 5 组 +3；上述最后一组在同步视频（V10）自动姿态估计中为 9 次，与人工 8 次也不一致，需人眼复核。R2 未达到实时 MAE 下降 25% 目标（${summary.R2.provisional.mae} vs ${summary.R0.provisional.mae}），保持 V2.2 为默认。
 
 ## 视频配对与自动事件（自动姿态估计，非人眼真值）
 | 视频 | 时长 | 候选组 | 同步级别 | 主相关 | 拟合 | 残差中位/P90 | 自动计数(+部分) |
