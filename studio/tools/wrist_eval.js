@@ -106,11 +106,17 @@ function evaluate(records){
     offline:score('old'),live:score('live'),wrist:score('count'),realtime:score('realtime'),timing}};
 }
 function html(data){
-  const template=fs.readFileSync(path.join(__dirname,'../web/wrist_review.html'),'utf8');
+  // Inline fixed assets so a saved report also works over file://.
+  const asset=ext=>fs.readFileSync(path.join(__dirname,'../web/wrist_review.'+ext),'utf8');
+  const {detectChange}=require('./wrist_change');
+  const sets=data.sets.map(r=>({...r,change:{
+    strokes:detectChange(r.strokes,r.blocks),reps:detectChange(r.reps,r.blocks)
+  }}));
   const single=data.sets.length===1?
     '<meta name="leanclub-offline-count" content="'+data.sets[0].count+'">':'';
-  return template.replace('<!--single-count-->',single)
-    .replace('/*REPORT*/null',()=>JSON.stringify(data).replaceAll('<','\\u003c'));
+  return asset('html').replace('<!--single-count-->',single)
+    .replace('/*STYLE*/',()=>asset('css')).replace('/*SCRIPT*/',()=>asset('js'))
+    .replace('/*REPORT*/null',()=>JSON.stringify({...data,sets}).replaceAll('<','\\u003c'));
 }
 function save(out,data){
   fs.mkdirSync(out,{recursive:true});
