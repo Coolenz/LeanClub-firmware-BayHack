@@ -96,7 +96,7 @@ class DeviceLink {
         const payload=line.slice(v2?3:2);
         if(payload.length!==(v2?64:52)){this.onReject?.('malformed');continue}
         const frame=Motion.decode(payload,this.onReject);
-        if(frame) this.onFrame(frame);
+        if(frame) this.onFrame(frame,line);
       }else if(line.startsWith('T ')&&this.protocol===2){
         const stats=DeviceLink.telemetry(Object.fromEntries(line.slice(2).split(' ').map(part=>part.split('='))));
         if(stats){this.stats=stats;this.onStats?.(stats)}
