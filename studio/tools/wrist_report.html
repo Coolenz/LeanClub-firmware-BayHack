@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MotionLab 腕部 IMU 对照报告</title>
+<style>
+:root{--bg:#0f1216;--panel:#171c22;--line:#2a323c;--fg:#e6edf3;--mut:#9aa7b4;--accent:#35c7d0;--warn:#f0a24a;--bad:#f06464;--good:#63d48b}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:14px 18px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:18px;margin:0}nav button{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;margin-right:6px}
+nav button.on{border-color:var(--accent);color:var(--accent)}
+main{padding:16px 18px}.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--mut);font-weight:600}td:first-child,th:first-child{text-align:left}
+tr.click{cursor:pointer}tr.click:hover{background:#1e262f}.bad{color:var(--bad)}.good{color:var(--good)}.warn{color:var(--warn)}.mut{color:var(--mut)}
+.grid2{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:12px}@media(max-width:1100px){.grid2{grid-template-columns:1fr}}
+canvas{background:#0b0e12;border:1px solid var(--line);border-radius:6px;display:block;max-width:100%}
+.videoWrap{position:relative;display:inline-block;max-width:100%}.videoWrap video{display:block;max-width:100%;max-height:520px;background:#000}
+.videoWrap canvas{position:absolute;left:0;top:0;pointer-events:none;border:0;background:transparent}
+.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.controls button,.controls select{background:#1e262f;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 9px;cursor:pointer}
+.controls input[type=range]{flex:1;min-width:160px}.pill{display:inline-block;padding:1px 7px;border-radius:10px;border:1px solid var(--line);font-size:12px;color:var(--mut);margin-right:4px}
+.pill.high{border-color:var(--good);color:var(--good)}.pill.medium{border-color:var(--warn);color:var(--warn)}.pill.low{border-color:var(--bad);color:var(--bad)}
+.small{font-size:12px;color:var(--mut)}.lg{font-size:16px;font-weight:600}
+#groupList{max-height:420px;overflow:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>MotionLab 腕部 IMU 对照报告</h1>
+  <nav><button id="tabOverview" class="on">总览</button><button id="tabGroup">分组回放</button><button id="tabStress">压力 / 消融</button></nav>
+  <span id="meta" class="small"></span>
+</header>
+<main>
+<section id="overview"></section>
+<section id="group" hidden></section>
+<section id="stress" hidden></section>
+</main>
+<script src="data.js"></script>
+<script src="pose.js"></script>
+<script>
+/* global REPORT, POSE */
+const R = window.REPORT, POSE = window.POSE || {};
+const $ = s => document.querySelector(s);
+const el = (t, a, ...kids) => { const e = document.createElement(t); if (a) for (const [k, v] of Object.entries(a)) { if (k === 'class') e.className = v; else if (k === 'html') e.innerHTML = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v); } for (const k of kids) e.append(k instanceof Node ? k : document.createTextNode(k)); return e; };
+const fx = (x, n = 2) => (x == null || Number.isNaN(x)) ? '—' : Number(x).toFixed(n);
+const pct = x => x == null ? '—' : (100 * x).toFixed(1) + '%';
+const grpKey = g => `${g.exercise}|${g.setNo}`;
+const state = { group: null, live: 'R0', offline: 'O0', traj: 0, rep: 0, channel: 'amag', rotX: -0.35, rotZ: 0.6, topView: false, playing: false, speed: 1 };
+
+function showTab(name) {
+  for (const id of ['overview', 'group', 'stress']) $('#' + id).hidden = id !== name;
+  $('#tabOverview').classList.toggle('on', name === 'overview');
+  $('#tabGroup').classList.toggle('on', name === 'group');
+  $('#tabStress').classList.toggle('on', name === 'stress');
+}
+function groupMetrics(m, key) { return R.summary[key].provisional; }
+
+function renderOverview() {
+  const s = R.summary;
+  const rows = ['R0', 'R1', 'R2', 'O0', 'O1', 'O2'].map(k => {
+    const p = s[k].provisional, p0 = s[k].pack0;
+    const isLive = k[0] === 'R';
+    return { k, kind: isLive ? '实时' : '离线', p, p0, lat: isLive ? R.summary.timing[k] : null, p1: s[k].pack1_total };
+  });
+  const box = $('#overview'); box.innerHTML = '';
+  const card1 = el('div', { class: 'card' });
+  card1.append(el('div', { class: 'lg' }, '固定原始暂定标签表：35 组 / 277 次（开发集重代入；参数在冻结前已固定）'));
+  card1.append(el('div', { class: 'small' }, `生成时间 ${R.generated}｜包：` + R.packs.map(p => `${p.name} (${p.hash || p.sha256.slice(0, 12)}…)`).join('，')));
+  const t1 = el('table');
+  t1.append(el('tr', null, ...['方法', '类型', '单组吻合', '±1 组数', '总绝对误差', '每组 MAE', '过计/漏计', '首包 16 组', '首包 MAE', '未标包合计', '延迟中位/P90 ms'].map(h => el('th', null, h))));
+  for (const r of rows) {
+    t1.append(el('tr', null,
+      el('td', null, r.k + (r.k === 'R0' || r.k === 'O0' ? '（默认）' : '（候选）')),
+      el('td', null, r.kind), el('td', { class: r.p.exact >= 21 ? 'good' : r.p.exact < 17 ? 'bad' : '' }, `${r.p.exact}/${r.p.groups}`),
+      el('td', null, `${r.p.within1}/${r.p.groups} (${pct(r.p.within1Rate)})`), el('td', null, r.p.absTotal), el('td', null, fx(r.p.mae, 3)),
+      el('td', null, `${r.p.over}/${r.p.under}`), el('td', { class: r.p0.actual === 129 && r.p0.exact === 16 && r.p0.absTotal === 0 ? 'good' : 'bad' }, `${r.p0.exact}/${r.p0.groups}, ${r.p0.actual} 次`),
+      el('td', null, fx(r.p0.mae, 3)), el('td', null, r.p1 ?? '—'), el('td', null, r.lat ? `${r.lat.median}/${r.lat.p90}` : '—')));
+  }
+  card1.append(t1);
+  box.append(card1);
+
+  const grid = el('div', { class: 'grid2' });
+  // worst groups
+  const worst = el('div', { class: 'card' });
+  worst.append(el('div', { class: 'lg' }, '最差组（点击进入分组回放）'));
+  const sg = el('div', { id: 'groupList' });
+  const worstRows = R.groups.map(g => ({ g, e2: g.counts.O2 - g.actual, e0: g.counts.O0 - g.actual, er: g.counts.R2 - g.actual }))
+    .sort((a, b) => (Math.abs(b.e2) + Math.abs(b.e0)) - (Math.abs(a.e2) + Math.abs(a.e0))).slice(0, 14);
+  const t2 = el('table');
+  t2.append(el('tr', null, ...['动作 / 组', '人工', 'R2', 'O0', 'O2', '视频', '同步'].map(h => el('th', null, h))));
+  for (const r of worstRows) {
+    const g = r.g;
+    t2.append(el('tr', { class: 'click', onclick: () => openGroup(grpKey(g)) },
+      el('td', null, `${g.exercise} 第 ${g.setNo} 组`), el('td', null, g.actual),
+      el('td', null, `${g.counts.R2} (${r.er >= 0 ? '+' : ''}${r.er})`),
+      el('td', null, `${g.counts.O0} (${r.e0 >= 0 ? '+' : ''}${r.e0})`),
+      el('td', { class: r.e2 === 0 ? 'good' : 'bad' }, `${g.counts.O2} (${r.e2 >= 0 ? '+' : ''}${r.e2})`),
+      el('td', null, g.videoId || '—'), el('td', null, g.sync ? g.sync.level : '—')));
+  }
+  sg.append(t2); worst.append(sg); grid.append(worst);
+
+  // event + trajectory summary
+  const ev = el('div', { class: 'card' });
+  ev.append(el('div', { class: 'lg' }, '事件级评分（视频自动折返为锚点，非人眼真值）'));
+  const e = R.eventSummary.high;
+  if (e && e.groups) {
+    const t3 = el('table');
+    t3.append(el('tr', null, ...['方法/锚点', 'TP/FP/FN@150ms', 'P', 'R', 'F1', 'F1@250', 'F1@500', '|Δt| 中位 ms'].map(h => el('th', null, h))));
+    for (const k of ['R0_detected', 'R0_peak', 'R2_detected', 'R2_peak', 'O0_turn', 'O2_turn', 'O0_peak', 'O2_peak']) {
+      const v = e[k]; if (!v) continue;
+      t3.append(el('tr', null, el('td', null, k), el('td', null, `${v.tp}/${v.fp}/${v.fn}`), el('td', null, fx(v.precision, 2)), el('td', null, fx(v.recall, 2)),
+        el('td', null, fx(v.f1, 2)), el('td', null, fx(v.f1_250, 2)), el('td', null, fx(v.f1_500, 2)), el('td', null, v.median_abs_ms ?? '—')));
+    }
+    ev.append(el('div', { class: 'small' }, `高置信同步组 ${e.groups} 组；视频折返来自本地姿态自动估计，需人眼复核。`), t3);
+  } else ev.append(el('div', { class: 'small' }, '无高置信同步组。'));
+  const tv = R.trajVal;
+  if (tv) {
+    const t4 = el('table');
+    t4.append(el('tr', null, ...['轨迹候选', '组数', '主程数', 'NRMSE 中位', 'P90', '幅度相对误差中位'].map(h => el('th', null, h))));
+    ['T0_B（默认）', 'T1_local', 'T2_gyro_local'].forEach((n, k) => {
+      const v = tv.summary[String(k)]; if (!v) return;
+      t4.append(el('tr', null, el('td', null, n), el('td', null, v.groups), el('td', null, v.strokes), el('td', null, fx(v.nrmse_median_over_groups, 3)),
+        el('td', null, fx(v.nrmse_p90_over_groups, 3)), el('td', null, fx(v.amp_err_median_over_groups, 3))));
+    });
+    ev.append(el('div', { class: 'lg', style: 'margin-top:10px' }, '轨迹外部验证（高置信同步组，画面平面）'), t4);
+  }
+  grid.append(ev);
+  box.append(grid);
+
+  // pairings
+  const pc = el('div', { class: 'card' });
+  pc.append(el('div', { class: 'lg' }, '视频配对与同步（自动；needs human review）'));
+  const t5 = el('table');
+  t5.append(el('tr', null, ...['视频', '时长 s', '候选组', '级别', '主相关', 'a', 'b s', '锚点数', '残差中位/P90 ms', '自动计数(+部分)', '动作'].map(h => el('th', null, h))));
+  for (const v of R.videos) {
+    t5.append(el('tr', { class: 'click', onclick: () => openGroup(`${v.exercise}|${v.setNo}`) },
+      el('td', null, v.videoId), el('td', null, fx(v.duration, 2)), el('td', null, `${v.exercise} 第 ${v.setNo} 组`),
+      el('td', null, el('span', { class: 'pill ' + v.level }, v.level)), el('td', null, fx(v.corr, 2)),
+      el('td', null, fx(v.fit.a, 4)), el('td', null, fx(v.fit.b, 3)), el('td', null, v.anchors ?? '—'),
+      el('td', null, `${v.residual_median_ms ?? '—'}/${v.residual_p90_ms ?? '—'}`), el('td', null, `${v.autoCount}+${v.autoPartial}`),
+      el('td', null, v.level === 'high' ? '可用' : v.level === 'medium' ? '谨慎' : '待核查')));
+  }
+  pc.append(t5); box.append(pc);
+}
+
+function openGroup(key) {
+  state.group = R.groups.find(g => grpKey(g) === key) || R.groups[0];
+  state.rep = 0; state.playing = false;
+  showTab('group'); renderGroup();
+}
+
+let videoEl, overlayCanvas, poseCanvas, waveCanvas, cumCanvas, trajCanvas, cursorEl, sliderEl;
+function renderGroup() {
+  const g = state.group;
+  const box = $('#group'); box.innerHTML = '';
+  const head = el('div', { class: 'card' });
+  const sel = el('select');
+  const exercises = [...new Set(R.groups.map(x => x.exercise))];
+  for (const ex of exercises) {
+    const og = el('optgroup', { label: ex });
+    for (const x of R.groups.filter(y => y.exercise === ex).sort((a, b) => a.setNo - b.setNo)) {
+      const o = el('option', { value: grpKey(x) }, `${ex} 第 ${x.setNo} 组（人工 ${x.actual}）`);
+      if (grpKey(x) === grpKey(g)) o.selected = true;
+      og.append(o);
+    }
+    sel.append(og);
+  }
+  sel.onchange = () => openGroup(sel.value);
+  head.append(el('div', { class: 'controls' }, el('span', { class: 'lg' }, '分组'), sel,
+    el('span', { class: 'pill ' + (g.sync ? g.sync.level : '') }, g.sync ? `视频 ${g.sync.videoId} / 同步 ${g.sync.level}` : '无同步视频'),
+    el('span', { class: 'small' }, `时长 ${fx(g.durationMs / 1000, 1)} s，原始帧 ${g.frames}，缺帧 ${g.missing}，零加速度段剔除 ${g.dropped}；参考计数 R0 ${g.counts.R0} / R1 ${g.counts.R1} / R2 ${g.counts.R2}，O0 ${g.counts.O0} / O1 ${g.counts.O1} / O2 ${g.counts.O2}`)));
+  const ctr = el('div', { class: 'controls' });
+  const mkSel = (id, opts, cur, fn) => { const s = el('select', { id }); for (const [v, t] of opts) { const o = el('option', { value: v }, t); if (String(cur) === String(v)) o.selected = true; s.append(o); } s.onchange = () => { fn(s.value); renderGroup(); }; return s; };
+  ctr.append(el('span', { class: 'small' }, '实时'), mkSel('liveSel', [['R0', 'R0 V2.2'], ['R1', 'R1 阈值候选'], ['R2', 'R2 状态机+节律']], state.live, v => state.live = v));
+  ctr.append(el('span', { class: 'small' }, '离线'), mkSel('offSel', [['O0', 'O0 V2.1'], ['O1', 'O1 选择'], ['O2', 'O2 局部节律']], state.offline, v => state.offline = v));
+  ctr.append(el('span', { class: 'small' }, '轨迹'), mkSel('trajSel', [[0, 'T0 B 周期约束'], [1, 'T1 局部节律'], [2, 'T2 陀螺稳定']], state.traj, v => state.traj = +v));
+  ctr.append(el('span', { class: 'small' }, '波形'), mkSel('chSel', [['amag', '|a|-1'], ['lin', '线性加速度模长'], ['gyro', '角速度模长']], state.channel, v => state.channel = v));
+  ctr.append(el('button', { onclick: () => { if (!videoEl || !videoEl.src) return; state.playing = !state.playing; state.playing ? videoEl.play() : videoEl.pause(); } }, '播放/暂停'));
+  const speedSel = mkSel('spdSel', [[0.25, '0.25×'], [0.5, '0.5×'], [1, '1×'], [2, '2×']], state.speed, v => { state.speed = +v; if (videoEl) videoEl.playbackRate = state.speed; });
+  ctr.append(speedSel);
+  ctr.append(el('button', { onclick: () => stepFrame(-1) }, '上一帧'), el('button', { onclick: () => stepFrame(1) }, '下一帧'));
+  ctr.append(el('button', { onclick: () => jumpRep(-1) }, '上一动作'), el('button', { onclick: () => jumpRep(1) }, '下一动作'));
+  head.append(ctr);
+  box.append(head);
+
+  const grid = el('div', { class: 'grid2' });
+  // Video + overlay
+  const vc = el('div', { class: 'card' });
+  vc.append(el('div', { class: 'lg' }, '视频与原视频腕点'));
+  const wrap = el('div', { class: 'videoWrap' });
+  videoEl = el('video', { id: 'vid', controls: '', playsinline: '', preload: 'metadata' });
+  if (g.sync) {
+    videoEl.src = '/video/' + g.sync.videoId;
+    videoEl.onerror = () => { videoEl.replaceWith(el('div', { class: 'small' }, '无法加载本地视频。请用 tools/wrist_report_server.py 打开本报告（仅监听 127.0.0.1 且只放行配对白名单）。')); };
+  } else {
+    videoEl.replaceWith(el('div', { class: 'small' }, '该组没有可靠配对的同步视频（无配对或同步覆盖不足），只展示 IMU 波形与轨迹。'));
+    videoEl = null;
+  }
+  overlayCanvas = el('canvas', { id: 'overlay', width: 540, height: 960 });
+  poseCanvas = el('canvas', { id: 'pose2d', width: 360, height: 420 });
+  if (videoEl) {
+    wrap.append(videoEl, overlayCanvas); vc.append(wrap);
+    videoEl.addEventListener('loadedmetadata', () => { overlayCanvas.width = videoEl.videoWidth; overlayCanvas.height = videoEl.videoHeight; overlayCanvas.style.width = videoEl.clientWidth + 'px'; overlayCanvas.style.height = 'auto'; });
+    videoEl.addEventListener('timeupdate', () => onTime());
+    videoEl.addEventListener('seeked', () => onTime());
+  }
+  const pv = el('div'); pv.append(el('div', { class: 'lg', style: 'margin-top:8px' }, '本地姿态腕点（自动估计，需人眼复核）'), poseCanvas);
+  vc.append(pv);
+  vc.append(el('div', { class: 'small' }, g.sync ? `同步拟合：t_imu = ${fx(g.sync.a, 5)} × t_video + ${fx(g.sync.b, 3)} s；有效交集 ${JSON.stringify(g.sync.usable)} s；自动视频计数 ${g.sync.autoCount}（+部分 ${g.sync.autoPartial}）。黄/红圈表示可见度 < 0.5 的帧。` : '无可靠配对：不估计同步，也不比较视频事件。'));
+  grid.append(vc);
+
+  // IMU + cumulative + trajectory
+  const rc = el('div', { class: 'card' });
+  const rcTop = el('div');
+  rcTop.append(el('div', { class: 'lg' }, 'IMU 波形与事件标记（时间轴：设备相对毫秒）'), waveCanvas = el('canvas', { width: 900, height: 220 }));
+  const legend = el('div', { class: 'small' }, '青色竖线=实时加一时刻；橙色三角=实时证据峰；紫色线=离线主程起点/折返/终点；绿色点=视频折返映射到 IMU 时间（需同步）。');
+  const rcCum = el('div');
+  rcCum.append(el('div', { class: 'lg', style: 'margin-top:8px' }, '累计计数（实线=实时确认时刻；虚线=离线峰时刻）'), cumCanvas = el('canvas', { width: 900, height: 150 }));
+  const rcRep = el('div');
+  rcRep.append(el('div', { class: 'lg', style: 'margin-top:8px' }, '相对三维轨迹（同组共用比例尺，可拖动旋转）'), trajCanvas = el('canvas', { width: 900, height: 320 }));
+  const tctr = el('div', { class: 'controls' });
+  tctr.append(el('button', { onclick: () => { state.topView = !state.topView; drawAll(); } }, '侧视 / 俯视切换'));
+  tctr.append(el('button', { onclick: () => { state.rotX = -0.35; state.rotZ = 0.6; drawAll(); } }, '重置视角'));
+  tctr.append(el('span', { class: 'small' }, '拖动轨迹画布旋转。实线=去程，虚线=观察到的回程。无法分折返的发力保留序号并标“缺失”。'));
+  const focusSel = el('select', { id: 'focusSel' });
+  const repsForFocus = g.reps[state.offline] || [];
+  repsForFocus.forEach((r, i) => { const o = el('option', { value: i }, `离线第 ${i + 1} 次`); if (i === state.rep) o.selected = true; focusSel.append(o); });
+  focusSel.onchange = () => { state.rep = +focusSel.value; drawAll(); };
+  tctr.append(focusSel);
+  rc.append(rcTop, legend, rcCum, rcRep, tctr);
+  grid.append(rc);
+  box.append(grid);
+
+  // Rep table
+  const tc = el('div', { class: 'card' });
+  tc.append(el('div', { class: 'lg' }, `逐次明细（当前选择：实时 ${state.live} / 离线 ${state.offline}）`));
+  const tbl = el('table');
+  tbl.append(el('tr', null, ...['来源', '#', '峰 ms', '加一/起 ms', '折返 ms', '终点 ms', '弦长 cm', '回程达标', '弱峰', '帧 start/turn/end', '说明'].map(h => el('th', null, h))));
+  const liveEv = g.events[state.live] || [], offReps = g.reps[state.offline] || [];
+  const nearestTraj = (peakMs) => {
+    if (!g.traj || !g.traj.reps) return null;
+    let best = null;
+    for (const t of g.traj.reps) { if (t.peakMs == null) continue; const d = Math.abs(t.peakMs - peakMs); if (!best || d < best.d) best = { d, t }; }
+    return best && best.d <= 350 ? best.t : null;
+  };
+  offReps.forEach((r, i) => {
+    const tInfo = nearestTraj(r.peakMs);
+    const pts = g.traj ? g.traj.points : [];
+    let span = '—';
+    if (tInfo && tInfo.turn > tInfo.start && g.traj) {
+      const a = g.traj.points[tInfo.start], b = g.traj.points[tInfo.turn];
+      const off = 2 + state.traj * 3;
+      span = fx(100 * Math.hypot(b[off] - a[off], b[off + 1] - a[off + 1], b[off + 2] - a[off + 2]), 1);
+    } else if (pts.length && Number.isInteger(r.start) && Number.isInteger(r.turn) && pts[r.turn] && pts[r.start]) {
+      span = fx(100 * Math.hypot(pts[r.turn][2] - pts[r.start][2], pts[r.turn][3] - pts[r.start][3], pts[r.turn][4] - pts[r.start][4]), 1);
+    }
+    tbl.append(el('tr', { class: 'click', onclick: () => { state.rep = i; jumpToRep(i); } },
+      el('td', null, state.offline), el('td', null, i + 1), el('td', null, fx(r.peakMs, 0)),
+      el('td', null, tInfo ? fx(tInfo.startMs ?? '', 0) : '—'),
+      el('td', null, tInfo ? fx(tInfo.turnMs ?? '', 0) : '—'),
+      el('td', null, tInfo ? fx(tInfo.endMs ?? '', 0) : '—'),
+      el('td', null, span), el('td', null, r.returned ? '是' : '否'), el('td', null, r.weak ? '是' : '否'),
+      el('td', null, `${r.start ?? '—'}/${r.turn ?? '—'}/${r.end ?? '—'}`), el('td', null, r.returned ? '' : '主程或回程证据不足，保留计数')));
+  });
+  liveEv.forEach((e, i) => {
+    let note = '';
+    let best = null;
+    offReps.forEach((r, k) => { const d = Math.abs(e.peakMs - r.peakMs); if (!best || d < best.d) best = { d, k }; });
+    if (!best || best.d > 500) note = '离线未匹配（仅实时）';
+    tbl.append(el('tr', { class: 'click', onclick: () => { state.rep = best ? best.k : i; jumpToRep(state.rep); } },
+      el('td', null, state.live), el('td', null, i + 1), el('td', null, fx(e.peakMs, 0)), el('td', null, fx(e.detectedMs, 0)),
+      el('td', null, '—'), el('td', null, '—'), el('td', null, '—'), el('td', null, '—'), el('td', null, e.weak ? '是' : '否'), el('td', null, '—'), el('td', { class: note ? 'warn' : '' }, note)));
+  });
+  tc.append(tbl);
+  box.append(tc);
+  drawAll();
+  onTime();
+}
+
+function curSel(g) { return { live: g.events[state.live] || [], off: g.reps[state.offline] || [], traj: g.traj }; }
+function drawAll() {
+  if (!state.group) return;
+  const g = state.group;
+  drawWave(g); drawCum(g); drawTraj(g);
+}
+
+function drawWave(g) {
+  const c = waveCanvas, ctx = c.getContext('2d'), W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  const sig = g.signals[state.channel];
+  const dur = g.durationMs, padL = 46, padR = 10, padT = 10, padB = 22;
+  const X = t => padL + (W - padL - padR) * (t / Math.max(1, dur));
+  let mx = 0; for (const v of sig) mx = Math.max(mx, Math.abs(v));
+  mx = mx || 1; const Y = v => padT + (H - padT - padB) * (1 - (v + mx) / (2 * mx));
+  ctx.strokeStyle = '#2a323c'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(padL, padT); ctx.lineTo(padL, H - padB); ctx.lineTo(W - padR, H - padB); ctx.stroke();
+  ctx.fillStyle = '#9aa7b4'; ctx.font = '11px sans-serif';
+  ctx.fillText(mx.toFixed(2), 4, padT + 10); ctx.fillText((-mx).toFixed(2), 4, H - padB - 4);
+  for (let s = 0; s <= dur / 1000; s += Math.max(1, Math.round(dur / 1000 / 10))) ctx.fillText(s + 's', X(s * 1000) - 8, H - 6);
+  ctx.strokeStyle = '#35c7d0'; ctx.lineWidth = 1.2; ctx.beginPath();
+  const step = Math.max(1, Math.round(sig.length / 1600));
+  for (let i = 0; i < sig.length; i += step) { const x = X(i * g.signals.stepMs), y = Y(sig[i]); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+  ctx.stroke();
+  // markers
+  for (const e of (g.events[state.live] || [])) {
+    ctx.fillStyle = '#f0a24a'; ctx.beginPath(); ctx.moveTo(X(e.peakMs), padT + 4); ctx.lineTo(X(e.peakMs) - 4, padT + 12); ctx.lineTo(X(e.peakMs) + 4, padT + 12); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#35c7d0'; ctx.beginPath(); ctx.moveTo(X(e.detectedMs), padT); ctx.lineTo(X(e.detectedMs), H - padB); ctx.stroke();
+  }
+  for (const r of (g.reps[state.offline] || [])) {
+    ctx.strokeStyle = '#b48cf2'; ctx.setLineDash([3, 3]);
+    for (const [t, col] of [[r.peakMs, '#b48cf2']]) { ctx.beginPath(); ctx.moveTo(X(t), padT); ctx.lineTo(X(t), H - padB); ctx.stroke(); }
+    ctx.setLineDash([]);
+  }
+  if (g.traj) g.traj.reps.forEach((r, i) => {
+    if (!r.out) return;
+    ctx.fillStyle = i === state.rep ? '#ffd166' : '#63d48b';
+    if (r.startMs != null) { ctx.beginPath(); ctx.arc(X(r.startMs), H - padB, 2.5, 0, 7); ctx.fill(); }
+    if (r.turnMs != null) { ctx.beginPath(); ctx.arc(X(r.turnMs), padT + 16, 2.5, 0, 7); ctx.fill(); }
+  });
+  if (g.sync) {
+    ctx.fillStyle = '#63d48b';
+    for (const ve of (R.videos.find(v => v.videoId === g.sync.videoId)?.events || [])) {
+      if (ve.kind !== 'rep') continue;
+      const t = (g.sync.a * ve.turn + g.sync.b) * 1000;
+      if (t >= 0 && t <= dur) { ctx.beginPath(); ctx.arc(X(t), H - padB, 2.5, 0, 7); ctx.fill(); }
+    }
+  }
+  if (cursorEl != null && cursorEl >= 0) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(cursorEl), padT); ctx.lineTo(X(cursorEl), H - padB); ctx.stroke(); }
+}
+
+function drawCum(g) {
+  const c = cumCanvas, ctx = c.getContext('2d'), W = c.width, H = c.height, pad = 26;
+  ctx.clearRect(0, 0, W, H);
+  const dur = g.durationMs;
+  const X = t => pad + (W - 2 * pad) * (t / Math.max(1, dur));
+  const Y = n => H - 18 - (H - 36) * (n / Math.max(1, Math.max(g.counts[state.live], g.counts[state.offline], g.counts[state.live === 'R0' ? 'R0' : state.live])));
+  ctx.strokeStyle = '#2a323c'; ctx.beginPath(); ctx.moveTo(pad, 8); ctx.lineTo(pad, H - 18); ctx.lineTo(W - pad, H - 18); ctx.stroke();
+  const drawStep = (times, color, dash) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.setLineDash(dash || []); ctx.beginPath();
+    let y = 0; ctx.moveTo(X(0), Y(0));
+    times.slice().sort((a, b) => a - b).forEach((t, i) => { ctx.lineTo(X(t), Y(i)); ctx.lineTo(X(t), Y(i + 1)); });
+    ctx.lineTo(X(dur), Y(times.length)); ctx.stroke(); ctx.setLineDash([]);
+  };
+  drawStep((g.events[state.live] || []).map(e => e.detectedMs), '#35c7d0');
+  drawStep((g.reps[state.offline] || []).map(r => r.peakMs), '#b48cf2', [5, 4]);
+  ctx.fillStyle = '#9aa7b4'; ctx.font = '11px sans-serif';
+  ctx.fillText('0', 6, H - 6); ctx.fillText(String(Math.max(g.counts[state.live], g.counts[state.offline])), 4, 16); ctx.fillText('t=0', pad, H - 4); ctx.fillText(fx(dur / 1000, 0) + 's', W - 50, H - 4);
+  if (cursorEl != null && cursorEl >= 0) { ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(X(cursorEl), 6); ctx.lineTo(X(cursorEl), H - 18); ctx.stroke(); }
+}
+
+function drawTraj(g) {
+  const c = trajCanvas, ctx = c.getContext('2d'), W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  if (!g.traj) { ctx.fillStyle = '#9aa7b4'; ctx.font = '13px sans-serif'; ctx.fillText('无轨迹（分段或重建不可用）', 20, 30); return; }
+  const pts = g.traj.points, reps = g.traj.reps, off = 2 + state.traj * 3;
+  // group scale = max chord across all reps for the chosen method + margin
+  let maxR = 0.1;
+  for (const r of reps) { if (r.turn > r.start) { const a = pts[r.start], b = pts[r.turn]; maxR = Math.max(maxR, Math.hypot(b[off] - a[off], b[off + 1] - a[off + 1], b[off + 2] - a[off + 2])); } }
+  const scale = Math.min(W, H) * 0.36 / maxR;
+  const cx = W * 0.5, cy = H * 0.52;
+  const proj = (p, origin) => {
+    let x = p[off] - origin[off], y = p[off + 1] - origin[off + 1], z = p[off + 2] - origin[off + 2];
+    if (state.topView) return [cx + (x * Math.cos(state.rotZ) - y * Math.sin(state.rotZ)) * scale, cy + (x * Math.sin(state.rotZ) + y * Math.cos(state.rotZ)) * scale];
+    const cz = Math.cos(state.rotZ), sz = Math.sin(state.rotZ);
+    const xr = x * cz - y * sz, yr = x * sz + y * cz;
+    return [cx + xr * scale, cy - (z * Math.cos(state.rotX) - yr * Math.sin(state.rotX)) * scale];
+  };
+  const drawPath = (r, highlight) => {
+    const segStart = Math.max(0, r.start), segTurn = r.turn, segEnd = Math.max(r.turn, r.end);
+    const origin = pts[segStart] || pts[0];
+    if (!origin) return;
+    // outbound solid
+    ctx.strokeStyle = highlight ? '#35c7d0' : '#4b5a6a'; ctx.lineWidth = highlight ? 2.2 : 1.2; ctx.beginPath();
+    for (let i = segStart; i <= segTurn; i++) { const [x, y] = proj(pts[i], origin); i === segStart ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+    ctx.stroke();
+    // return dashed
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = highlight ? '#f0a24a' : '#3a4552'; ctx.beginPath();
+    for (let i = segTurn; i <= Math.min(pts.length - 1, segEnd); i++) { const [x, y] = proj(pts[i], origin); i === segTurn ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+    ctx.stroke(); ctx.setLineDash([]);
+    if (highlight) {
+      const [sx, sy] = proj(pts[segStart], origin), [tx, ty] = proj(pts[segTurn], origin);
+      ctx.fillStyle = '#63d48b'; ctx.beginPath(); ctx.arc(sx, sy, 4, 0, 7); ctx.fill();
+      ctx.fillStyle = '#f06464'; ctx.beginPath(); ctx.arc(tx, ty, 4, 0, 7); ctx.fill();
+      ctx.fillStyle = '#e6edf3'; ctx.font = '12px sans-serif';
+      const chord = 100 * Math.hypot(pts[segTurn][off + 0] - pts[segStart][off + 0], pts[segTurn][off + 1] - pts[segStart][off + 1], pts[segTurn][off + 2] - pts[segStart][off + 2]);
+      ctx.fillText(`第 ${state.rep + 1} 次  弦长 ${chord.toFixed(1)} cm  ${r.returned ? '回程达标' : '回程证据不足'}`, 14, 22);
+    }
+    if (!highlight) {
+      const [sx, sy] = proj(pts[segStart], origin);
+      ctx.fillStyle = '#7f8c99'; ctx.font = '10px sans-serif'; ctx.fillText(String(reps.indexOf(r) + 1), sx + 4, sy - 4);
+    }
+  };
+  reps.forEach((r, i) => { if (r.out) drawPath(r, false); });
+  let focus = reps[state.rep] || null;
+  if (focus) {
+    const offReps = g.reps[state.offline] || [];
+    const targetPeak = offReps[state.rep]?.peakMs;
+    if (targetPeak != null) {
+      let best = null;
+      for (const t of reps) { const d = Math.abs(t.peakMs - targetPeak); if (!best || d < best.d) best = { d, t }; }
+      if (best && best.d <= 350) focus = best.t;
+    }
+  }
+  if (focus && focus.out) drawPath(focus, true);
+  else { ctx.fillStyle = '#f0a24a'; ctx.font = '13px sans-serif'; ctx.fillText(`第 ${state.rep + 1} 次：缺少可用折返，不绘制轨迹`, 14, 44); }
+  ctx.fillStyle = '#9aa7b4'; ctx.font = '11px sans-serif';
+  ctx.fillText(`方法 T${state.traj} ${['B 周期约束', 'T1 局部节律', 'T2 陀螺稳定'][state.traj]}｜${state.topView ? '俯视（水平面）' : '侧视（水平主轴-竖直）'}｜整组共用比例尺`, 12, H - 10);
+}
+
+function stepFrame(dir) {
+  if (!videoEl) return;
+  const g = state.group; const pose = POSE[g.sync.videoId];
+  if (!pose) return;
+  let idx = 0; const t = videoEl.currentTime;
+  for (let i = 0; i < pose.t.length; i++) if (pose.t[i] <= t) idx = i;
+  idx = Math.max(0, Math.min(pose.t.length - 1, idx + dir));
+  videoEl.pause(); state.playing = false; videoEl.currentTime = pose.t[idx];
+  onTime();
+}
+function jumpRep(dir) {
+  const g = state.group; const reps = g.reps[state.offline] || [];
+  if (!reps.length) return;
+  state.rep = (state.rep + dir + reps.length) % reps.length;
+  jumpToRep(state.rep);
+}
+function jumpToRep(i) {
+  const g = state.group; const reps = g.reps[state.offline] || [];
+  const r = reps[i]; if (!r) return;
+  state.rep = i;
+  if (videoEl && g.sync) { videoEl.pause(); state.playing = false; const tv = (r.peakMs / 1000 - g.sync.b) / g.sync.a; videoEl.currentTime = Math.max(0, Math.min(videoEl.duration || 1e9, tv)); }
+  drawAll(); onTime();
+}
+function onTime() {
+  const g = state.group; if (!g) return;
+  const tVid = videoEl ? videoEl.currentTime : null;
+  cursorEl = tVid != null && g.sync ? (g.sync.a * tVid + g.sync.b) * 1000 : null;
+  if (g.sync && POSE[g.sync.videoId]) drawPose(g, tVid);
+  drawWave(g); drawCum(g);
+}
+function drawPose(g, tVid) {
+  const vid = g.sync.videoId, pose = POSE[vid]; if (!pose) return;
+  const ctx = poseCanvas.getContext('2d'), W = poseCanvas.width, H = poseCanvas.height;
+  ctx.clearRect(0, 0, W, H);
+  let idx = 0; for (let i = 0; i < pose.t.length; i++) if (pose.t[i] <= tVid) idx = i;
+  const fr = pose.frames[idx];
+  ctx.fillStyle = '#0b0e12'; ctx.fillRect(0, 0, W, H);
+  const sx = W / pose.width, sy = H / pose.height;
+  const names = ['Ls', 'Rs', 'Le', 'Re', 'Lw', 'Rw', 'Lh', 'Rh'];
+  const side = R.videos.find(v => v.videoId === vid)?.side || 'L';
+  if (!fr) { ctx.fillStyle = '#f06464'; ctx.fillText('该帧未检测到姿态', 12, 24); return; }
+  ctx.font = '11px sans-serif';
+  for (let k = 0; k < 8; k++) {
+    const x = fr[k * 3] * pose.width * sx, y = fr[k * 3 + 1] * pose.height * sy, vis = fr[k * 3 + 2];
+    const isWrist = (side === 'L' && k === 4) || (side === 'R' && k === 5);
+    ctx.fillStyle = vis < 0.5 ? '#f06464' : isWrist ? '#35c7d0' : '#63d48b';
+    ctx.beginPath(); ctx.arc(x, y, isWrist ? 6 : 3, 0, 7); ctx.fill();
+    if (isWrist) { ctx.strokeStyle = vis < 0.5 ? '#f06464' : '#fff'; ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke(); ctx.fillStyle = '#e6edf3'; ctx.fillText('腕点 ' + names[k] + ' vis=' + vis.toFixed(2), Math.min(W - 110, x + 12), Math.max(14, y - 8)); }
+  }
+  ctx.fillStyle = '#9aa7b4'; ctx.fillText(`帧 ${idx}  t=${pose.t[idx].toFixed(2)}s  （自动姿态，非人眼真值）`, 8, H - 8);
+  // overlay on video
+  if (videoEl && overlayCanvas) {
+    const oc = overlayCanvas.getContext('2d'), OW = overlayCanvas.width, OH = overlayCanvas.height;
+    oc.clearRect(0, 0, OW, OH);
+    const wx = fr[((side === 'L' ? 4 : 5)) * 3] * OW, wy = fr[((side === 'L' ? 4 : 5)) * 3 + 1] * OH, vis = fr[((side === 'L' ? 4 : 5)) * 3 + 2];
+    oc.strokeStyle = vis < 0.5 ? '#f06464' : '#35c7d0'; oc.lineWidth = Math.max(2, OW / 180);
+    oc.beginPath(); oc.arc(wx, wy, Math.max(8, OW / 40), 0, 7); oc.stroke();
+    oc.beginPath(); oc.moveTo(wx - 14, wy); oc.lineTo(wx + 14, wy); oc.moveTo(wx, wy - 14); oc.lineTo(wx, wy + 14); oc.stroke();
+  }
+}
+trajCanvas.addEventListener('pointerdown', e => {
+  const start = { x: e.clientX, y: e.clientY, rx: state.rotX, rz: state.rotZ };
+  const move = ev => { state.rotZ = start.rz + (ev.clientX - start.x) * 0.01; if (!state.topView) state.rotX = Math.max(-1.4, Math.min(1.4, start.rx + (ev.clientY - start.y) * 0.01)); drawTraj(state.group); };
+  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+});
+
+function renderStress() {
+  const box = $('#stress'); box.innerHTML = '';
+  const c1 = el('div', { class: 'card' });
+  c1.append(el('div', { class: 'lg' }, '扰动压力测试（35 组，同一随机种子）'));
+  const t = el('table');
+  t.append(el('tr', null, ...['扰动', 'R0 不变率', 'R2 不变率', 'O0 不变率', 'O2 不变率', 'R0/R2/O0/O2 最坏差值', '错误数 R0/R2/O0/O2'].map(h => el('th', null, h))));
+  for (const r of R.stress) {
+    t.append(el('tr', null, el('td', null, r.kind), el('td', null, pct(r.R0_rate)), el('td', null, pct(r.R2_rate)), el('td', null, pct(r.O0_rate)), el('td', null, pct(r.O2_rate)),
+      el('td', null, `${r.R0_worst_delta}/${r.R2_worst_delta}/${r.O0_worst_delta}/${r.O2_worst_delta}`), el('td', null, `${r.R0_errors}/${r.R2_errors}/${r.O0_errors}/${r.O2_errors}`)));
+  }
+  c1.append(t); box.append(c1);
+  const c2 = el('div', { class: 'card' });
+  c2.append(el('div', { class: 'lg' }, '合成夹具（不计入真人组数）'));
+  const t2 = el('table');
+  t2.append(el('tr', null, ...['场景', '期望', 'R0', 'R1', 'R2', 'O0', 'O1', 'O2', '备注'].map(h => el('th', null, h))));
+  for (const r of R.synthetic) t2.append(el('tr', null, el('td', null, r.kind), el('td', null, r.expected), el('td', null, r.R0), el('td', null, r.R1), el('td', null, r.R2), el('td', null, r.O0), el('td', null, r.O1), el('td', null, r.O2), el('td', null, r.note || '')));
+  c2.append(t2); box.append(c2);
+  const c3 = el('div', { class: 'card' });
+  c3.append(el('div', { class: 'lg' }, '消融与候选对照'));
+  const t3 = el('table');
+  t3.append(el('tr', null, ...['方法', '类型', '组数', '吻合', '±1', '总绝对误差', 'MAE', '首包吻合', '零案例恢复', '默认'].map(h => el('th', null, h))));
+  for (const a of R.ablation) t3.append(el('tr', null, el('td', null, a.method), el('td', null, a.kind), el('td', null, a.groups), el('td', null, a.exact ?? '—'), el('td', null, a.within1 ?? '—'),
+    el('td', null, a.abs_total ?? '—'), el('td', null, a.mae != null ? fx(a.mae, 3) : (a.nrmse_median != null ? fx(a.nrmse_median, 3) : '—')),
+    el('td', null, a.pack0_exact ?? '—'), el('td', null, a.zero_cases_nonzero ?? '—'), el('td', null, a.default_after || '')));
+  c3.append(t3); box.append(c3);
+  const c4 = el('div', { class: 'card' });
+  c4.append(el('div', { class: 'lg' }, '按人留一分折宏平均（同人同折，其余身份未知组单列）'));
+  const t4 = el('table');
+  t4.append(el('tr', null, ...['方法', '折数', '折内组数', '宏平均 MAE', '宏平均吻合率'].map(h => el('th', null, h))));
+  for (const [m, v] of Object.entries(R.macro)) t4.append(el('tr', null, el('td', null, m), el('td', null, v.folds), el('td', null, v.groups_total), el('td', null, fx(v.mae_macro, 3)), el('td', null, pct(v.exact_macro))));
+  c4.append(t4); box.append(c4);
+}
+
+$('#tabOverview').onclick = () => showTab('overview');
+$('#tabGroup').onclick = () => { if (!state.group) state.group = R.groups[0]; showTab('group'); renderGroup(); };
+$('#tabStress').onclick = () => { renderStress(); showTab('stress'); };
+$('#meta').textContent = `本地报告 · ${R.groups.length} 个已标注分组 · ${R.videos.length} 段视频配对`;
+renderOverview();
+if (R.groups.length) { state.group = R.groups[0]; }
+</script>
+</body>
+</html>
