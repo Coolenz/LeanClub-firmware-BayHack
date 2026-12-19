@@ -55,6 +55,14 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
         p.wait_for_function('records.length===5')
         assert p.evaluate('records[0].end')=='lost'
         assert p.evaluate('records[1].actualReps')==6
+        assert p.locator('.log a').count()==4
+        with p.expect_popup() as popup:
+            p.locator('.log a').first.click()
+        review=popup.value
+        review.wait_for_selector('#detail')
+        assert '未检出' in review.locator('#detail').inner_text()
+        assert review.locator('tbody tr').count()==1
+        review.close()
         db=sqlite3.connect(pathlib.Path(root)/'wrist.sqlite')
         assert db.execute('select count(*) from samples').fetchone()==(635,)
         assert db.execute('select count(*), count(start_frame) from reps').fetchone()==(30,0)

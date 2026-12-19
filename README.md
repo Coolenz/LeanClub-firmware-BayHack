@@ -1,5 +1,9 @@
 # LeanClub Lab
 
+## V2.1 · 手腕离线计次与轨迹复核
+
+在[手腕采集页](studio/WRIST.md)的已保存记录中选择「查看计次与轨迹」。也可以[批量复算采集包](studio/WRIST.md#批量复算)。V2.1 按重复发力计次，另列达到回程条件的次数，支持逐次查看侧视轨迹和弱峰。原有 Lab 实时计次、V5、V6 及固件保持原样。
+
 ## [V2.0](https://github.com/Coolenz/LeanClub-firmware-BayHack/tree/V2.0) · 效果获认可的基准版本
 
 2026-12-19，用户反馈「现在这个效果很不错」。保留这版作为后续采集和轨迹解算的对照。项目标签为 `V2.0`，代码沿用 [`6acf70b`](https://github.com/Coolenz/LeanClub-firmware-BayHack/commit/6acf70b7fe38cb963acb0a81be2e5863b1ee09e4)，固件源码版本为 `1.2.1`。

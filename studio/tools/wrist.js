@@ -1,6 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const {Worker}=require('node:worker_threads');
 const Motion = require('../web/motion');
 const exercises = ['卧推','高位下拉','二头弯举','俯身划船'];
 const assets = ['capture.html','capture.js','mark.svg','motion.js','wire.js'];
@@ -9,6 +10,7 @@ function server(root = path.join(__dirname,'../recordings/wrist')) {
   fs.mkdirSync(root,{recursive:true});
   const index=require('./wrist_db')(root);
   const records = new Map();
+  let reviewing=false;
   for (const dir of fs.readdirSync(root)) {
     const file = path.join(root,dir,'meta.json');
     if (!fs.existsSync(file)) continue;
@@ -93,6 +95,23 @@ function server(root = path.join(__dirname,'../recordings/wrist')) {
       res.setHeader('Content-Type','application/json');
       if(req.method==='GET' && name==='history')
         return res.end(JSON.stringify(Array.from(records.values(),r=>r.meta).sort((a,b)=>b.started.localeCompare(a.started))));
+      if(req.method==='GET' && name.startsWith('review/')){
+        const entry=records.get(name.slice(7));
+        if(entry?.meta.end!=='saved')return res.writeHead(404).end();
+        if(reviewing)return res.writeHead(429).end(JSON.stringify({error:'上一组仍在分析，请稍后重试'}));
+        // Run offline replay outside the USB ingestion and storage thread.
+        const worker=new Worker(require.resolve('./wrist_eval'),{workerData:{
+          file:path.join(root,entry.dir,'frames.txt'),meta:entry.meta}});
+        reviewing=true;
+        worker.once('exit',()=>{reviewing=false});
+        const page=await new Promise((resolve,reject)=>{
+          worker.once('message',resolve);
+          worker.once('error',reject);
+          worker.once('exit',()=>reject(Error('分析未完成')));
+        });
+        res.setHeader('Content-Type','text/html;charset=utf-8');
+        return res.end(page);
+      }
       if(req.method==='POST' && ['batch','count'].includes(name) && req.headers['content-type']==='application/json'){
         let body='';
         req.setEncoding('utf8');

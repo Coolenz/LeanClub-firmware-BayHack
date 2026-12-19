@@ -38,6 +38,13 @@ function summary(){
       el.textContent=s;div.append(el);
     });
     if(r.end==='saved'){
+      if(!run){
+        const review=document.createElement('a');
+        review.href='/review/'+encodeURIComponent(r.id);
+        review.target='_blank';review.rel='noopener';
+        review.textContent='查看计次与轨迹';
+        div.append(review);
+      }
       const form=document.createElement('form');
       form.innerHTML='<span></span><input aria-label="实际次数" type="number" min="0" max="100" required><button></button><small></small>';
       const [label,input,button,error]=form.children;
