@@ -1,8 +1,9 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
+<!--single-count-->
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>手腕轨迹与计次 · LeanClub Lab</title>
+<title>实时计次与离线复核 · LeanClub Lab</title>
 <style>
 :root{color-scheme:light;--bg:#f1f4f6;--ink:#182d39;--muted:#576d79;--paper:#fff;--rule:#dae3e7;--main:#006c64;--out:#00897e;--back:#7953b1;--hover:#e4f4ef;--amber:#ae5618;--tint:#eef2f6}
 *{box-sizing:border-box}
@@ -39,21 +40,75 @@ footer{margin-top:18px}summary{cursor:pointer;font-weight:600}details p{max-widt
 @media(max-width:800px){.views{grid-template-columns:1fr;gap:16px}#moves{grid-template-columns:1fr 1fr}.summary>div{padding:10px}th,td{padding:8px 3px;font-size:12px}#path{height:270px}#moves button{padding:8px}#moves b,#moves strong{font-size:14px}}
 @media(max-width:570px){#moves button{display:flex;flex-wrap:wrap;justify-content:space-between}#moves small{flex-basis:100%;font-size:11px}.summary b{font-size:17px}.summary>div{padding:8px 6px}.summary small{font-size:11px}.extra{display:none}td button{padding:3px;font-size:12px}th,td{padding:7px 2px}header{margin-bottom:15px}#time{height:190px}button,select{min-height:43px}#rep button{min-width:41px}}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f191f;--ink:#e2eff2;--muted:#a6bac5;--paper:#192730;--rule:#32444e;--main:#72d7c4;--out:#43cbb6;--back:#baa2f6;--hover:#203f3e;--amber:#ffb373;--tint:#213540}}
+:root{--live:#3455bb;--wash:#e9efff}
+@media(prefers-color-scheme:dark){:root{--live:#9ab6ff;--wash:#233651}}
+header{margin-bottom:14px}
+#stats{grid-template-columns:repeat(4,minmax(0,1fr));margin:14px 0}
+#stats div:nth-child(2) b,.live{color:var(--live)}
+#stats div:nth-child(3) b,.offline{color:var(--main)}
+#steps{height:220px;cursor:crosshair}
+.playback{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;margin-top:4px}
+#play{background:var(--live);border:1px solid var(--live);color:var(--paper);font-weight:600;min-width:80px}
+#scrub{margin:0;accent-color:var(--live);width:100%;min-width:0;cursor:pointer}
+#clock{font-size:13px}
+.series span{display:inline-flex;align-items:center;gap:7px}
+.series span:before{content:"";display:inline-block;width:20px;border-top:3px solid var(--live)}
+.series .offline:before{border-top:2px dashed var(--main)}
+#timing{margin-top:10px;font-size:13px}
+#diff{padding:5px 10px;background:var(--wash);font-size:13px;border-radius:7px}
+#stepSummary{padding-top:13px;border-top:1px solid var(--rule);margin-top:14px}
+.views{padding-top:16px;border-top:1px solid var(--rule);margin-top:16px}
+#stress{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:12px}
+#stress div{padding:10px 14px;background:var(--tint);border-radius:10px}
+#stress b{display:block;font-size:14px;margin-bottom:4px}
+#table td:nth-child(3){color:var(--live);font-weight:650}
+#table td:nth-child(4){color:var(--main);font-weight:650}
+#table td:nth-child(5){color:var(--ink);font-weight:400}
+#table td.mismatch{color:var(--amber)}
+@media(max-width:660px){
+ #sets{width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+ #sets button{padding:5px 2px;font-size:13px}
+ #stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #stats>div{padding:10px 14px}
+ #moves button{display:flex;flex-wrap:wrap;justify-content:space-between}
+ #moves small{flex-basis:100%}
+ #steps{height:190px}.playback{gap:8px;grid-template-columns:auto 1fr}
+ #clock{grid-row:2;grid-column:2;text-align:right}
+ #play{min-width:62px;padding:6px}
+ .series{gap:6px 12px;font-size:13px}
+ .series span:before{width:13px}
+ #table td button{padding:3px 1px}
+}
 </style>
 <main>
-<header><strong>LeanClub Lab</strong><small>V2.1　/　手腕 IMU · 离线复核</small></header>
-<h1>逐组计次与手腕轨迹</h1>
+<header><strong>LeanClub Lab</strong><small>V2.2　/　手腕 IMU · 逐帧回放</small></header>
+<h1>实时计次与离线复核</h1>
 <p class="minor" id="intro"></p>
 <div id="stats" class="summary"></div>
 <div id="moves" aria-label="动作"></div>
 <section id="panel">
 <div class="line"><h2 id="title"></h2><div class="row" id="sets" aria-label="组号"></div></div>
 <p id="detail" class="minor" aria-live="polite"></p>
+<div class="line">
+ <div class="row series">
+  <span class="live">实时已显示 <b id="nowLive"></b></span>
+  <span class="offline">离线发力峰 <b id="nowOffline"></b></span>
+ </div>
+ <span id="diff"></span>
+</div>
+<canvas id="steps" aria-label="设备时间与累计次数。实线在逐帧计数器实际加一时上升，虚线是事后识别的发力峰"></canvas>
+<div class="playback">
+ <button type="button" id="play">播放</button>
+ <input id="scrub" type="range" min="0" step="1" aria-label="回放时间">
+ <output id="clock" for="scrub"></output>
+</div>
+<div id="timing" class="line"></div>
+<p id="stepSummary" class="minor"></p>
 <div class="views">
  <div class="plot">
- <div class="line"><b>手腕侧视投影</b><div class="keys row"><span>发力</span><span class="return">回程</span></div></div>
+ <div class="line"><b>离线手腕投影</b><div class="keys row"><span>发力</span><span class="return">回程</span></div></div>
  <canvas id="path" aria-label="同组相对轨迹叠加，横纵等比例"></canvas>
- <small>同组共用投影方向，每次起点归零。灰线为同组其他动作，横纵等比例。默认显示去程偏离度居中的一次。</small>
+ <small>同组共用投影方向，每次起点归零。灰线为同组其他动作，横纵等比例。下方轨迹与分段由整组离线解算。</small>
  </div>
  <div class="plot">
  <div class="line"><b>整组加速度与发力时刻</b><div class="keys row"><span>发力峰</span><span class="weak">弱峰</span></div></div>
@@ -66,14 +121,20 @@ footer{margin-top:18px}summary{cursor:pointer;font-weight:600}details p{max-widt
 </section>
 <section>
 <div class="line"><h2>逐组核对</h2><small>选择组名查看分段</small></div>
-<table><thead><tr><th>动作 / 组</th><th>人工</th><th class="extra">实时回放</th><th>V2.0<br>离线</th><th>V2.1<br>发力</th><th>回程<br>达标</th><th>偏离度</th><th class="extra">缺帧</th></tr></thead><tbody id="table"></tbody></table>
+<table><thead><tr><th>动作 / 组</th><th>人工</th><th>实时</th><th>离线</th><th>延迟<br>中位数</th><th class="extra">峰值<br>配对</th><th class="extra">原实时<br>V2.0</th><th class="extra">原离线<br>V2.0</th><th class="extra">回程<br>达标</th></tr></thead><tbody id="table"></tbody></table>
 <p class="minor" id="labelNote"></p>
-<p class="minor" id="stress"></p>
+<div id="robust" class="notes" hidden>
+ <h2>改变录制条件后，多少组计次不变？</h2>
+ <div id="stress"></div>
+ <p class="minor" id="cutNote"></p>
+</div>
 <details class="notes"><summary>算法、数据质量与解释范围</summary>
+<p>V2.2 实时计数器只看已经到达的帧。它用过去的波形检测发力和制动，确认后立即加一，停止时不补数。蓝线使用确认帧的设备时间，绿虚线使用整组离线计算出的发力峰位置。图中两条线都基于同一条录制，虚线不代表现场已有的读数。</p>
+<p>两种算法的峰在同一连续段内按时间顺序一对一匹配，允许相差 500 毫秒。延迟从离线峰算到实时加一，用设备时间估算，不含 USB、蓝牙和界面开销。人工标签只有每组次数，无法独立验证每次发力时间。未确认组只参与算法对比，不计入人工评分。</p>
 <p>V2.0 使用默认 15 cm 门槛和 70% 回程要求。实时回放从每组第一帧冷启动。V2.1 读取整组数据，从加速度合量估计节拍，统计有运动支持的主发力峰。圈出的弱峰借助邻近节奏保留。已确认的次数只用于评分，按组比较，逐次时间点没有人工标注。</p>
 <p>回程达标表示估计回程至少覆盖主行程竖直幅度的 70%，持续至少 0.22 秒。收尾不完整也可能看得到一次发力。无稳定节律时可以不计次。间隔超过 100 毫秒时另起连续段。</p>
 <p>侧视轨迹取自手腕 IMU。用模块姿态分离重力，抑制孤立跳变，三个方向以相同的 0.22 Hz 截止频率进行双向带限积分。相对位移有漂移，水平正向由数据决定。偏离度为三维单程各点到首尾直线的均方根距离除以弦长，统计有效去程和达标回程的中位数。越小越接近直线，噪声也会增大偏离度。</p>
-<p>未用直线、圆弧或动作模板约束结果。没有同步影像或位置真值，曲线只能用于比较趋势。实时版计次保持原样。</p>
+<p>未用直线、圆弧或动作模板约束结果。没有同步影像或位置真值，曲线只能用于比较趋势。实时显示以计次为主，图中轨迹由整组离线计算。</p>
 </details>
 </section>
 <footer>LeanClub Lab　·　数据仅保存在本地</footer>
@@ -88,6 +149,12 @@ const sec=t=>(t/1000).toFixed(2);
 const moves=[...new Set(sets.map(r=>r.exercise))];
 const name=r=>r.exercise+' · '+r.setNo;
 const score=x=>s.groups?x.exact+' / '+s.groups+' 组吻合':'暂无人工次数';
+const ms=t=>t==null?'—':Math.round(t)+' ms';
+const median=arr=>{
+ if(!arr.length)return null;
+ const v=arr.slice().sort((a,b)=>a-b);
+ return (v[v.length>>1]+v[(v.length-1)>>1])/2;
+};
 function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
 function button(text,picked,fn){
  const e=el('button',text);e.setAttribute('aria-pressed',String(picked));e.onclick=fn;return e;
@@ -95,22 +162,26 @@ function button(text,picked,fn){
 $('intro').textContent=sets.length+' 组 · '+sum(sets,r=>r.frames).toLocaleString()+' 帧 · 缺失 '+sum(sets,r=>r.missing)+' 帧　'+(s.groups?'已确认 '+s.groups+' 组，以下计次汇总仅含已确认组。':'尚无人工标注，以下为算法结果。');
 for(const [label,value,context] of [
  ['人工次数',s.groups?s.actual:'—',s.groups+' 组已确认'],
- ['V2.0 离线',s.groups?s.offline.total:sum(sets,r=>r.old),score(s.offline)],
- ['V2.1 发力',s.groups?s.wrist.total:sum(sets,r=>r.count),score(s.wrist)]]){
+ ['V2.2 实时计次',s.groups?s.realtime.total:sum(sets,r=>r.realtime),score(s.realtime)],
+ ['V2.1 离线复核',s.groups?s.wrist.total:sum(sets,r=>r.count),score(s.wrist)],
+ ['相对离线峰的延迟',ms(s.timing.medianLagMs),'中位数 · P90 '+ms(s.timing.p90LagMs)]]){
  const wrap=el('div',''),n=el('b',value);
- if(label.startsWith('V2.1'))n.style.color='var(--main)';
  wrap.append(el('small',label),n,el('small',context));$('stats').append(wrap);
 }
 let current=sets[0],selected=0;
 const tableRows=sets.map(r=>{
  const row=el('tr',''),cell=el('td',''),b=button(name(r),false,()=>{select(r);$('panel').scrollIntoView({block:'start'})});
  cell.append(b);row.append(cell);
- [r.actual??'—',r.live,r.old,r.count,r.reps.filter(e=>e.returned).length,pct(r.ratio),r.missing].forEach((v,i)=>{
-   const td=el('td',v);if(i===1||i===6)td.className='extra';row.append(td);
+ [r.actual??'—',r.realtime,r.count,ms(median(r.matches.map(m=>m.lagMs))),
+  r.matches.length+' / '+r.count,r.live,r.old,r.reps.filter(e=>e.returned).length].forEach((v,i)=>{
+   const td=el('td',v);if(i>=4)td.className='extra';
+   if((i===1||i===2)&&r.actual!=null&&v!==r.actual)td.classList.add('mismatch');
+   row.append(td);
  });
  $('table').append(row);return row;
 });
-$('labelNote').textContent=sets.filter(r=>r.source==='confirmed').map(r=>r.exercise+'第 '+r.setNo+' 组由用户补充确认为 '+r.actual+' 次。').join('')+'发力次数和符合回程条件的次数分别统计。';
+$('labelNote').textContent=sets.filter(r=>r.source==='confirmed').map(r=>r.exercise+'第 '+r.setNo+' 组由用户补充确认为 '+r.actual+' 次。').join('')+
+ '发力峰配对 '+s.timing.matched+' 次，只有实时检出 '+s.timing.realtimeOnly+' 次，只有离线检出 '+s.timing.offlineOnly+' 次。配对只衡量两种算法的一致性。';
 const col=k=>getComputedStyle(document.documentElement).getPropertyValue('--'+k).trim();
 function surface(id){
  const c=$(id),w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio||1;
@@ -127,6 +198,60 @@ function surface(id){
  };
  return {ctx,w,h,line,txt,dot};
 }
+let cursor=0,playing=false,raf=0,lastTick=0;
+const duration=()=>Math.max(1,current.durationMs??current.trace.at(-1)?.[0]??1);
+function stopPlayback(){
+ playing=false;cancelAnimationFrame(raf);$('play').textContent=cursor>=duration()?'重播':'播放';
+}
+function seek(value){
+ const r=current,total=duration();
+ cursor=Math.max(0,Math.min(total,value));
+ $('scrub').value=Math.round(cursor);
+ $('clock').textContent=sec(cursor)+' / '+sec(total)+' 秒';
+ const live=r.events.map(e=>e.detectedMs),offline=r.reps.map(e=>e.peakMs);
+ const count=a=>a.filter(t=>t<=cursor).length;
+ const l=count(live),o=count(offline),delta=l-o;
+ if(offline.length&&selected!==Math.max(0,o-1))choose(Math.max(0,o-1),false);
+ $('nowLive').textContent=l+' 次';$('nowOffline').textContent=o+' 次';
+ $('diff').textContent=delta===0?'此刻计次相同':'此刻实时'+(delta>0?'多':'少')+Math.abs(delta)+' 次';
+ const c=surface('steps'),L=30,W=c.w-14,T=19,H=c.h-26;
+ const limit=Math.max(1,live.length,offline.length),X=t=>L+t/total*(W-L),Y=n=>H-(H-T)*n/limit;
+ const grid=Math.max(1,Math.ceil(limit/6));
+ for(let n=0;n<=limit;n+=grid){
+   c.line([[L,Y(n)],[W,Y(n)]],'rule');c.txt(n,L-9,Y(n)+4,'right');
+ }
+ if(limit%grid&&limit%grid/grid>.45)c.txt(limit,L-9,T+4,'right');
+ const dt=[250,500,1000,2000,3000,5000,10000,20000,60000,120000,300000].find(t=>total/t<(W-L)/48)||600000;
+ for(let t=0;t<total;t+=dt)c.txt(t/1000+'s',X(t),H+20);
+ for(const m of r.matches){
+   const x=X(r.reps[m.rep].peakMs),x2=X(r.events[m.event].detectedMs);
+   c.ctx.fillStyle=col('wash');c.ctx.fillRect(x,Y(m.rep+1),x2-x,Y(m.rep)-Y(m.rep+1));
+ }
+ function stairs(times,k,dash){
+   const pts=[[L,H]];
+   times.forEach((t,i)=>pts.push([X(t),Y(i)],[X(t),Y(i+1)]));
+   pts.push([W,Y(times.length)]);
+   c.line(pts,k,dash?1.9:2.5,dash?[5,4]:[]);
+   if(times.length<38)times.forEach((t,i)=>c.dot(X(t),Y(i+1),2.4,k,dash));
+ }
+ stairs(live,'live',false);stairs(offline,'out',true);
+ c.line([[X(cursor),7],[X(cursor),H+4]],'ink',1.3);
+ c.dot(X(cursor),Y(o),5,'out',true);c.dot(X(cursor),Y(l),3,'live');
+ $('steps').onclick=evt=>jump((evt.clientX-$('steps').getBoundingClientRect().left-L)/(W-L)*total);
+}
+function jump(t){seek(t);stopPlayback()}
+function tick(now){
+ if(!playing)return;
+ seek(cursor+now-lastTick);lastTick=now;
+ if(cursor>=duration())stopPlayback();else raf=requestAnimationFrame(tick);
+}
+$('play').onclick=()=>{
+ if(playing)return stopPlayback();
+ if(cursor>=duration())cursor=0;
+ playing=true;$('play').textContent='暂停';lastTick=performance.now();raf=requestAnimationFrame(tick);
+};
+$('scrub').oninput=()=>jump(+$('scrub').value);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPlayback()});
 function draw(){
  const r=current,e=r.reps[selected],tr=r.trace;
  const a=surface('path'),b=surface('time');
@@ -177,15 +302,18 @@ function draw(){
    if(e)choose(r.reps.reduce((k,v,i)=>Math.abs(x-X(v.peakMs))<Math.abs(x-X(r.reps[k].peakMs))?i:k,0));
  };
 }
-function choose(i){
+function choose(i,move=true){
  selected=i;
  const r=current,e=r.reps[i];
  Array.from($('rep').children).forEach((b,k)=>b.setAttribute('aria-pressed',String(i===k)));
  $('readout').replaceChildren();
  if(e){
+   const match=r.matches.find(m=>m.rep===i),live=match&&r.events[match.event];
    $('readout').append(el('b','第 '+(i+1)+' 次'+(e.weak?' · 弱峰':'')),
     el('span',sec(r.trace[e.start][0])+' – '+sec(r.trace[e.end][0])+' 秒 · '+(e.returned?'回程达标':'未观察到足够回程')),
-    el('div','发力峰 '+sec(e.peakMs)+' 秒　折返 '+sec(r.trace[e.turn][0])+' 秒　去程偏离 '+pct(e.ratio)));
+    el('div','离线峰 '+sec(e.peakMs)+' 秒　'+(live?'实时显示 '+sec(live.detectedMs)+' 秒　延迟 '+ms(match.lagMs):'未配对到实时计次')),
+    el('div','估计折返 '+sec(r.trace[e.turn][0])+' 秒　去程偏离 '+pct(e.ratio)));
+   if(move)jump(live?(live.detectedMs+e.peakMs)/2:e.peakMs);
  }else $('readout').textContent='未检出稳定重复节奏。';
  draw();
 }
@@ -195,12 +323,17 @@ function select(r){
  for(const m of moves){
    const rows=sets.filter(x=>x.exercise===m),b=button('',m===r.exercise,()=>select(rows[0]));
    const truth=rows.filter(x=>x.actual!=null);
-   b.append(el('b',m),el('strong',sum(rows,x=>x.count)+' 次'),el('small','V2.0 离线 '+sum(rows,x=>x.old)+'　人工 '+(truth.length===rows.length?sum(rows,x=>x.actual):'待确认')));
+   b.append(el('b',m),el('strong','实时 '+sum(rows,x=>x.realtime)),el('small','离线 '+sum(rows,x=>x.count)+'　人工 '+(truth.length===rows.length?sum(rows,x=>x.actual):'待确认')));
    $('moves').append(b);
  }
  $('sets').replaceChildren(...sets.filter(v=>v.exercise===r.exercise).map(v=>button('第 '+v.setNo+' 组',v===r,()=>select(v))));
  $('title').textContent=r.exercise+'　/　第 '+r.setNo+' 组';
- $('detail').textContent='人工 '+(r.actual??'待确认')+'　·　V2.0 离线 '+r.old+'　·　V2.1 '+(r.count?r.count+' 次发力':'未检出稳定节奏')+'　·　回程达标 '+r.reps.filter(e=>e.returned).length+' 次　·　偏离度 '+pct(r.ratio);
+ $('detail').textContent='人工 '+(r.actual??'待确认')+'　·　实时 '+r.realtime+'　·　离线 '+(r.count?r.count+' 次发力':'未检出稳定节奏')+'　·　回程达标 '+r.reps.filter(e=>e.returned).length+' 次　·　偏离度 '+pct(r.ratio);
+ $('timing').textContent='本组峰值配对 '+r.matches.length+' 次　·　出数延迟中位数 '+ms(median(r.matches.map(m=>m.lagMs)))+'　·　仅实时 '+(r.realtime-r.matches.length)+' 次　·　仅离线 '+(r.count-r.matches.length)+' 次';
+ const turns=r.matches.map(m=>r.events[m.event].detectedMs-r.trace[r.reps[m.rep].turn][0]);
+ $('stepSummary').textContent='实线在计数器实际加一时上升。虚线标出整组结束后识别出的发力峰，浅色区显示两者的时间差。'+
+   (turns.length?'本组有 '+turns.filter(t=>t<0).length+' 次在估计折返前已加一。':'')+'计次表示发力，不要求完成回程。';
+ $('scrub').max=Math.ceil(duration());
  $('rep').replaceChildren(...r.reps.map((e,i)=>{
    const b=button((i+1)+(e.weak?' ○':''),false,()=>choose(i));
    if(e.weak)b.className='weak';b.setAttribute('aria-label','第 '+(i+1)+' 次'+(e.weak?' 弱峰':''));
@@ -208,16 +341,26 @@ function select(r){
  }));
  $('hint').textContent=r.frames+' 帧　·　'+sec(r.trace.at(-1)?.[0]||0)+' 秒　·　缺失 '+r.missing+' 帧　·　剔除 '+r.dropped+' 帧全零加速度　·　抑制 '+sum(r.blocks,b=>b.spikes)+' 处孤立姿态跳变'+(r.coarse.length?'　·　陀螺仪 '+r.coarse.join('/')+' 轴疑似量化异常':'');
  tableRows.forEach((row,i)=>{row.classList.toggle('active',sets[i]===r);row.querySelector('button').setAttribute('aria-pressed',String(sets[i]===r))});
- const order=r.reps.map((e,i)=>i).filter(i=>r.reps[i].ratio!=null).sort((a,b)=>r.reps[a].ratio-r.reps[b].ratio);
- choose(order[Math.floor(order.length/2)]??0);
+ choose(0,false);
+ const m=r.matches.find(v=>v.rep===0);
+ jump(m?(r.events[m.event].detectedMs+r.reps[m.rep].peakMs)/2:0);
 }
 if(sets[0].stress){
- const tests={shorter:'时长缩短 15%',longer:'时长拉长 15%',loss:'每 25 帧删 1 帧',late:'晚开始 0.4 秒',early:'早结束 0.4 秒'};
- $('stress').textContent='同批信号扰动后计次不变的组数　'+Object.entries(tests).map(([k,name])=>
-   name+' '+sets.filter(r=>r.stress[k]===r.count).length+'/'+sets.length).join('　·　');
+ $('robust').hidden=false;
+ const tests={shorter:'时长缩短 15%',longer:'时长拉长 15%',loss:'每 25 帧删 1 帧',late:'晚开始 0.4 秒',early:'早结束 0.4 秒',trim800:'早结束 0.8 秒'};
+ for(const [k,label] of Object.entries(tests)){
+   const box=el('div','');
+   box.append(el('b',label),el('span','实时 '+sets.filter(r=>r.liveStress[k]===r.realtime).length+'/'+sets.length,'live'),
+     el('span','　离线 '+sets.filter(r=>r.stress[k]===r.count).length+'/'+sets.length,'offline'));
+   $('stress').append(box);
+ }
+ const changed=sets.filter(r=>r.liveStress.trim800!==r.realtime);
+ $('cutNote').textContent='提前 0.8 秒结束后，实时共 '+sum(sets,r=>r.liveStress.trim800)+' 次，离线共 '+sum(sets,r=>r.stress.trim800)+' 次。'+
+   (changed.length?'实时计次变化的组为 '+changed.map(r=>r.exercise+r.setNo).join('、')+'。':'')+'裁剪可能删掉真实动作，以上只比较同一组的变化。';
 }
 select(current);
-new ResizeObserver(draw).observe($('panel'));
-matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw);
+function redraw(){draw();seek(cursor)}
+new ResizeObserver(redraw).observe($('panel'));
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',redraw);
 </script>
 </html>

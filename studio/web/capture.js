@@ -1,6 +1,7 @@
 const $=id=>document.getElementById(id);
 const moves=['卧推','高位下拉','二头弯举','俯身划船','哑铃推肩','哑铃侧平举','Y字侧平举'];
 let exercise=moves[0], records=[], link, ready=false, last=-Infinity, trace=[], run, message='', storage=false;
+let lastDuration=0;
 const colors=['#63d7ff','#ffbe73','#77e3ba'];
 $('wrist').value=localStorage.wrist||'';
 $('wrist').onchange=()=>localStorage.wrist=$('wrist').value;
@@ -86,6 +87,26 @@ function frame(f,line){
   run.lines.push(line);
   run.first??=f.us;
   run.ms=(f.us-run.first)/1000;
+  if(run.counter){
+    // Never let an estimator error escape the serial reader or stop saving.
+    try{
+      const before=run.counter.count;
+      run.counter.push(f);
+      if(run.counter.count!==before){
+        $('liveCount').value=run.counter.count;
+        for(let i=before;i<run.counter.count;i++){
+          const item=document.createElement('li'),label=document.createElement('small');
+          label.textContent='第 '+(i+1)+' 次';
+          item.append(label,(run.counter.events[i].detectedMs/1000).toFixed(2));
+          $('ticks').append(item);
+        }
+      }
+    }catch(err){
+      console.warn('实时计次不可用，继续采集',err);
+      run.counter=null;
+      $('liveCount').value='—';
+    }
+  }
   if(run.lines.length>=50) flush();
 }
 const rejected=s=>s.crc+s.malformed+s.duplicates+s.outOfOrder;
@@ -117,8 +138,18 @@ $('record').onclick=()=>{
   if(run){if(!run.end)stop('saved');return}
   if(!fresh()||!storage||!$('wrist').value)return;
   message='';
+  lastDuration=0;
   run={meta:{id:crypto.randomUUID(),exercise,wrist:$('wrist').value,note:$('note').value,
     transport:link.type,version:link.info.version},lines:[],offset:0,ms:0,stats:new Motion.Integrity(),end:''};
+  try{run.counter=new WristLive.Counter()}
+  catch(err){console.warn('实时计次不可用，继续采集',err)}
+  $('comparison').hidden=true;
+  $('comparison').replaceChildren();
+  $('ticks').replaceChildren();
+  $('ticksTitle').textContent='实时计次时刻';
+  $('countLabel').textContent='实时发力计次';
+  $('timeLabel').textContent='本组用时';
+  $('liveCount').value=run.counter?.count??'—';
   summary();update();
 };
 function stop(end){
@@ -127,6 +158,33 @@ function stop(end){
     run=null;message='本组没有收到数据，未保存';summary();
   }else flush();
   update();
+}
+async function compareCount(id,live){
+  // The result only updates this set's node. Starting another set detaches it.
+  const result=document.createElement('b');
+  result.textContent='正在离线复核…';
+  $('comparison').replaceChildren('上组实时 '+(live??'—')+' 次　·　',result);
+  $('comparison').hidden=false;
+  try{
+    const key=encodeURIComponent(id),signal=AbortSignal.timeout(30000);
+    const res=await fetch('/offline/'+key,{signal});
+    let count;
+    if(res.status===404){
+      // A running V2.1 service still spawns the current review worker.
+      // Use only its numeric metadata, never execute the returned page.
+      const review=await fetch('/review/'+key,{signal});
+      if(!review.ok)throw Error('报告不可用');
+      const match=(await review.text()).match(/<meta name="leanclub-offline-count" content="(\d+)">/);
+      count=match?Number(match[1]):null;
+    }else{
+      if(!res.ok)throw Error('离线分析未完成');
+      count=(await res.json()).count;
+    }
+    if(!Number.isSafeInteger(count)||count<0)throw Error('无有效计数');
+    result.textContent='离线复核 '+count+' 次';
+  }catch{
+    result.textContent='离线复核失败，可在采集记录中重试';
+  }
 }
 async function flush(){
   if(!run||run.busy||performance.now()<run.retryAt||(!run.lines.length&&!run.end))return;
@@ -144,6 +202,11 @@ async function flush(){
     if(!run.set){run.set=m.set;summary()}
     if(m.end){
       message=m.exercise+' 第 '+m.set+' 组'+(m.end==='lost'?'断连，已保留 ':'已保存 ')+m.frames+' 帧'+(m.end==='saved'?'，请在下方确认实际次数':'');
+      lastDuration=run.ms;
+      $('ticksTitle').textContent='上组计次时刻';
+      $('countLabel').textContent='上组实时发力计次';
+      $('timeLabel').textContent=m.exercise+' 第 '+m.set+' 组用时';
+      if(m.end==='saved')compareCount(m.id,run.counter?.count);
       run=null;storage=false;$('note').value='';await historyList();return;
     }
   }catch(e){run.retryAt=performance.now()+1000;run.error='写盘失败，正在重试，请勿关闭页面 · '+e.message}
@@ -161,12 +224,12 @@ function update(){
   $('record').className=run?'stop':'';
   $('record').textContent=!run?'●　开始采集':run.end?'正在保存…':'■　停止并保存';
   $('phase').textContent=run?'已写入 '+run.offset+' 帧':live?'实时预览':'准备采集';
-  const t=Math.floor((run?.ms||0)/100), pad=n=>String(n).padStart(2,'0');
+  const t=Math.floor((run?.ms??lastDuration)/100), pad=n=>String(n).padStart(2,'0');
   $('timer').innerHTML=pad(Math.floor(t/600))+':'+pad(Math.floor(t/10)%60)+'<span>.'+t%10+'</span>';
   const warning=run?.error||(!storage?'正在连接本机存储服务':ready&&!live?
     (run&&!run.end?'本组仍在录制，IMU 恢复后自动续采':'等待 IMU 有效数据，无需重新连接'):'');
   $('hint').className=warning?'warn':'';
-  $('hint').textContent=warning||(run?'采集中请保持此页打开':message||(!link?'请连接手表':!$('wrist').value?'请选择佩戴位置':'准备就绪，点击开始采集'));
+  $('hint').textContent=warning||(run?(run.counter?'采集中请保持此页打开':'实时计次不可用，仍在保存原始数据'):message||(!link?'请连接手表':!$('wrist').value?'请选择佩戴位置':'准备就绪，点击开始采集'));
   $('quality').textContent=(run?run.offset+run.lines.length:0)+' 帧 · 缺失 '+(s?.missing||0)+' · 拒收 '+(s?rejected(s):0);
   plot(live);
 }

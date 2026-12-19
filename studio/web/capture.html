@@ -37,8 +37,14 @@ i{height:5px;border-radius:3px;background:#dee6f1;flex:1}
 i.done{background:#2370ed}
 label{display:block;margin:14px 0 7px}
 select,input{width:100%;min-width:0}
-#timer{font:bold clamp(52px,8vw,92px)/1.25 Consolas,monospace;letter-spacing:-.06em;text-align:center;margin:16px 0 10px}
+.metrics{container-type:inline-size;display:grid;grid-template-columns:5fr 7fr;align-items:center;text-align:center;margin:24px 0}
+.metrics>div+div{border-left:1px solid #dfe7f0}
+.metrics small{display:block;margin-bottom:4px}
+#liveCount,#timer{font:bold min(13cqi,78px)/1.18 Consolas,monospace;letter-spacing:-.06em}
+#liveCount{color:#245de4;margin-right:8px}
+#countLabel{color:#174ecb}
 #timer span{font-size:.6em;color:#7285a1}
+#comparison{text-align:center;margin:0 0 16px;background:#eef4ff;color:#174ecb;padding:10px;border-radius:8px;line-height:1.6}
 .actions{justify-content:center}
 #record{font-size:19px;width:min(330px,100%);padding:15px}
 #record.stop{background:#c63349}
@@ -48,6 +54,11 @@ select,input{width:100%;min-width:0}
 .scope small{color:#c3d4e8}
 canvas{display:block;width:100%;height:125px;margin:14px 0}
 #values{font-family:Consolas,monospace;white-space:pre}
+.timing{margin-top:22px}
+#ticks{display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));list-style:none;padding:0;gap:8px;margin:12px 0 0}
+#ticks li{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;padding:10px;border-radius:8px;background:#f1f5fa;font-variant-numeric:tabular-nums}
+#ticks li:last-child{background:#e6f0ff;color:#174ecb}
+#ticks:empty:after{content:"暂无计次";color:#576b84;font-size:14px}
 #history{grid-column:1/-1}
 .log{padding:14px 0;border-top:1px solid #e3eaf3;margin-top:12px;display:flex;gap:10px 22px;flex-wrap:wrap;align-items:center;overflow-wrap:anywhere}
 .log b{min-width:140px}
@@ -72,19 +83,26 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 <div id="moves"></div>
 <div class="settings"><div><label for="wrist">佩戴位置</label><select id="wrist"><option value="">选择手腕</option><option>左腕</option><option>右腕</option></select></div>
 <div><label for="note">本组备注（选填）</label><input id="note" maxlength="150" placeholder="如 40 kg"></div></div>
-<footer>一次采集录完整一组，连续做 8 次往复。组前、组后各静止约 2 秒。</footer>
+<footer>每次录制完整一组，组前、组后各静止约 2 秒。实时次数为估计值，保存后可在采集记录里点「查看计次与轨迹」进行离线复核。</footer>
 </aside>
 <section>
 <div class="row"><h1 id="title"></h1><small id="phase">准备采集</small></div>
-<div style="text-align:center;color:#245de4;margin-top:18px;font-weight:bold">本组目标 · 8 次完整往复</div><div id="timer">00:00<span>.0</span></div>
+<div class="metrics">
+<div><small id="countLabel">实时发力计次</small><output id="liveCount" aria-labelledby="countLabel">0</output>次</div>
+<div><small id="timeLabel">本组用时</small><div id="timer">00:00<span>.0</span></div></div>
+</div>
+<p id="comparison" role="status" hidden></p>
 <div class="actions"><button id="record" disabled>●　开始采集</button></div>
 <p id="hint" role="status">先连接手表，再选择佩戴位置</p>
 <div class="scope">
 <div class="row"><b>原始加速度 · 整数值</b><small id="rate">等待数据</small></div>
 <canvas></canvas>
 <div class="row"><div id="values"></div><small id="quality">0 帧 · 缺失 0 · 拒收 0</small></div>
-</div></section>
+</div>
+<div class="row timing"><b id="ticksTitle">实时计次时刻</b><small>从首帧起算，单位为秒</small></div>
+<ol id="ticks" aria-labelledby="ticksTitle"></ol>
+</section>
 <section id="history"><div class="row"><h2>采集记录</h2><small>本机保存 · studio/recordings/wrist/</small></div><p id="totals" style="margin:12px 0;color:#245de4"></p><div id="logs"></div></section>
 </main>
-<script src="motion.js"></script><script src="wire.js"></script><script src="capture.js"></script>
+<script src="motion.js"></script><script src="wrist_live.js"></script><script src="wire.js"></script><script src="capture.js"></script>
 </html>

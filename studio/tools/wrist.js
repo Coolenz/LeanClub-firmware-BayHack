@@ -4,7 +4,16 @@ const path = require('node:path');
 const {Worker}=require('node:worker_threads');
 const Motion = require('../web/motion');
 const exercises = ['卧推','高位下拉','二头弯举','俯身划船','哑铃推肩','哑铃侧平举','Y字侧平举'];
-const assets = ['capture.html','capture.js','mark.svg','motion.js','wire.js'];
+const assets = ['capture.html','capture.js','mark.svg','motion.js','wrist_live.js','wire.js'];
+
+function analyzeInWorker(script,workerData){
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker(require.resolve(script),{workerData});
+    worker.once('message',resolve);
+    worker.once('error',reject);
+    worker.once('exit',()=>reject(Error('分析未完成')));
+  });
+}
 
 function server(root = path.join(__dirname,'../recordings/wrist')) {
   fs.mkdirSync(root,{recursive:true});
@@ -95,22 +104,23 @@ function server(root = path.join(__dirname,'../recordings/wrist')) {
       res.setHeader('Content-Type','application/json');
       if(req.method==='GET' && name==='history')
         return res.end(JSON.stringify(Array.from(records.values(),r=>r.meta).sort((a,b)=>b.started.localeCompare(a.started))));
-      if(req.method==='GET' && name.startsWith('review/')){
-        const entry=records.get(name.slice(7));
+      if(req.method==='GET' && (name.startsWith('review/')||name.startsWith('offline/'))){
+        const entry=records.get(name.slice(name.indexOf('/')+1));
         if(entry?.meta.end!=='saved')return res.writeHead(404).end();
+        const file=path.join(root,entry.dir,'frames.txt');
+        // Saving a set may finish while another report is open. Run the
+        // automatic count independently of the interactive report worker.
+        if(name.startsWith('offline/')){
+          const result=await analyzeInWorker('./wrist_offline',{file});
+          return res.end(JSON.stringify(result));
+        }
         if(reviewing)return res.writeHead(429).end(JSON.stringify({error:'上一组仍在分析，请稍后重试'}));
-        // Run offline replay outside the USB ingestion and storage thread.
-        const worker=new Worker(require.resolve('./wrist_eval'),{workerData:{
-          file:path.join(root,entry.dir,'frames.txt'),meta:entry.meta}});
         reviewing=true;
-        worker.once('exit',()=>{reviewing=false});
-        const page=await new Promise((resolve,reject)=>{
-          worker.once('message',resolve);
-          worker.once('error',reject);
-          worker.once('exit',()=>reject(Error('分析未完成')));
-        });
-        res.setHeader('Content-Type','text/html;charset=utf-8');
-        return res.end(page);
+        try{
+          const page=await analyzeInWorker('./wrist_eval',{file,meta:entry.meta});
+          res.setHeader('Content-Type','text/html;charset=utf-8');
+          return res.end(page);
+        }finally{reviewing=false}
       }
       if(req.method==='POST' && ['batch','count'].includes(name) && req.headers['content-type']==='application/json'){
         let body='';

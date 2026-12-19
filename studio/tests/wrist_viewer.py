@@ -2,14 +2,15 @@ from playwright.sync_api import sync_playwright
 from tempfile import TemporaryDirectory
 from subprocess import Popen,PIPE
 import sqlite3
-import base64,binascii,struct,json,pathlib
+import base64,binascii,struct,math,pathlib
 with TemporaryDirectory() as root,sync_playwright() as pw:
     srv=Popen(['node','-e',"require('./tools/wrist')(process.argv[1]).listen(0,'127.0.0.1',function(){console.log(this.address().port)})",root],stdout=PIPE,cwd=pathlib.Path(__file__).resolve().parents[1])
     try:
         port=int(srv.stdout.readline())
         browser=pw.chromium.launch(channel='chrome')
         p=browser.new_page(viewport={'width':1280,'height':850})
-        p.on('pageerror',lambda e:print('error',e))
+        errors=[]
+        p.on('pageerror',lambda e:errors.append(str(e)))
         p.goto('http://127.0.0.1:%d'%port)
         def retry(route):
             res=route.fetch()
@@ -19,31 +20,61 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
             else:route.fulfill(response=res)
         retry.once=False
         p.route('**/batch',retry)
-        p.evaluate("""DeviceLink.prototype.open=async function(type){this.protocol=2;this.type=type;this.info={version:'test'}}""")
+        mock_link="""DeviceLink.prototype.open=async function(type){this.protocol=2;this.type=type;this.info={version:'test'}}"""
+        p.evaluate(mock_link)
         p.select_option('#wrist','左腕')
         p.click('#ble')
-        def send(nums):
+        def send(nums,moving=False):
             lines=[]
             for n in nums:
-                b=struct.pack('<QIH16h',n*10000,n,100,-123,2,3,4,5,6,7,8,9,16384,0,0,0,0,0,0)
+                axes=(-123,2,3,4,5,6,7,8,9)
+                if moving:
+                    t=n/100-.5
+                    a=1+(.15*math.pi**2*math.cos(t*math.pi)/9.80665 if 0<=t<12 else 0)
+                    axes=(0,0,round(a*32767/16),0,0,0,0,0,0)
+                b=struct.pack('<QIH16h',n*10000,n,100,*axes,16384,0,0,0,0,0,0)
                 lines.append('M2 '+base64.b64encode(b+struct.pack('<H',binascii.crc_hqx(b,65535))).decode())
             p.evaluate("s=>link.feed(new TextEncoder().encode(s))",'\n'.join(lines)+'\n')
         p.set_default_timeout(4000)
+        delayed=[]
         for i,move in enumerate(['卧推','哑铃推肩','哑铃侧平举','Y字侧平举','卧推']):
             p.locator('#moves button',has_text=move).click()
             send([1])
             p.click('#record')
+            if i==1:
+                p.route('**/offline/*',lambda route:delayed.append(route),times=1)
+            if i==2:
+                delayed.pop().fulfill(json={'count':99})
+                p.route('**/offline/*',lambda route:route.fulfill(status=503),times=1)
+            if i==3:
+                p.route('**/offline/*',lambda route:route.fulfill(status=404),times=1)
+            if i==0:
+                p.evaluate("""() => {
+                  window.firstCounter=run.counter;
+                  window.accepted=[];
+                  const push=run.counter.push.bind(run.counter);
+                  run.counter.push=f=>{accepted.push(f.seq);return push(f)};
+                }""")
             send([2,3,3,2])
             if i==0:
                 p.evaluate("link.feed(new TextEncoder().encode('M2 bad\\nS error\\nS missing\\n'))")
                 p.wait_for_timeout(1600)
                 assert p.evaluate("ready && !run.end && !link.closed && run.lines.length+run.offset===2")
+                assert p.evaluate("firstCounter===run.counter && accepted.join(',')==='2,3'")
                 assert p.is_enabled('#record')
                 assert '等待 IMU' in p.inner_text('#status')
             send(range(5,130))
+            assert p.locator('#comparison').is_hidden()
+            assert p.locator('#comparison').text_content()==''
             if i==4:p.evaluate('link.lost()')
             else:p.click('#record')
             p.wait_for_function('!run && storage')
+            if i in (0,3):
+                p.wait_for_function("document.querySelector('#comparison').textContent.includes('离线复核 0 次')")
+            if i==2:
+                p.wait_for_function("document.querySelector('#comparison').textContent.includes('离线复核失败')")
+            if i==4:
+                assert p.locator('#comparison').is_hidden()
             assert p.evaluate('records[0].exercise')==move
             assert p.evaluate('records[0].set')==(2 if i==4 else 1)
             assert p.evaluate('records[0].missing')==1
@@ -73,8 +104,45 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
         db.close()
         for f in pathlib.Path(root).glob('*/raw.csv'):
             assert len(f.read_text().splitlines())==128 and '-123,2,3,4,5,6,7,8,9' in f.read_text()
-        p.set_viewport_size({'width':375,'height':790})
-        assert p.evaluate('document.body.scrollWidth')<=375
+        # Replay six vertical lifts in two chunks. No end marker before either reading.
+        p.evaluate(mock_link)
+        p.click('#ble')
+        send([0])
+        p.click('#record')
+        assert p.inner_text('#liveCount')=='0'
+        send(range(1,800),moving=True)
+        middle=int(p.inner_text('#liveCount'))
+        assert middle>0 and middle==p.evaluate('run.counter.count')
+        send(range(800,1301),moving=True)
+        count=int(p.inner_text('#liveCount'))
+        assert count>middle and count==6 and count==p.evaluate('run.counter.count')
+        assert p.locator('#ticks li').count()==count
+        assert p.evaluate("""run.counter.events.every((e,i)=>
+          document.querySelectorAll('#ticks li')[i].textContent.endsWith((e.detectedMs/1000).toFixed(2)))""")
+        p.click('#record')
+        p.wait_for_function('!run && storage')
+        p.wait_for_function("document.querySelector('#countLabel').textContent.includes('上组')")
+        p.wait_for_function("document.querySelector('#comparison').textContent.includes('离线复核 6 次')")
+        assert f'上组实时 {count} 次' in p.inner_text('#comparison')
+        assert p.evaluate('records[0].actualReps===null')
+        send([1301])
+        assert int(p.inner_text('#liveCount'))==count
+        assert p.locator('#ticks li').count()==count
+        for width in [375,320]:
+            p.set_viewport_size({'width':width,'height':790})
+            assert p.evaluate('document.body.scrollWidth')<=width
+        send([1302])
+        p.click('#record')
+        assert p.inner_text('#liveCount')=='0'
+        assert p.locator('#ticks li').count()==0
+        # Even an estimator exception must not stop raw data capture.
+        p.evaluate("() => {run.counter.push=()=>{throw Error('injected failure')}}")
+        send([1303,1304])
+        assert p.inner_text('#liveCount')=='—'
+        p.click('#record')
+        p.wait_for_function('!run && storage')
+        assert p.evaluate('ready && !link.closed && records[0].frames===2')
+        assert not errors,errors
         browser.close()
     finally:
         srv.terminate()
