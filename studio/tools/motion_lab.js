@@ -5,6 +5,27 @@ const {pipeline} = require('node:stream');
 
 // Called only after wrist.js checks loopback host, origin and fetch site.
 module.exports = function replay(req, res, name, folder) {
+  if (name === 'motion-progress') {
+    res.setHeader('Content-Type', 'application/json;charset=utf-8');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    const file = path.join(folder, 'queue', 'status.json');
+    if (!fs.existsSync(file)) {
+      res.end('null');
+      return true;
+    }
+    try {
+      const {updated, actions} = JSON.parse(fs.readFileSync(file, 'utf8'));
+      // Only expose the public summary, never the prompts or session logs.
+      const summary = {};
+      for (const [key, {status, stage, iteration, nextRetry, lastWrite}] of Object.entries(actions)) {
+        summary[key] = {status, stage, iteration, nextRetry, lastWrite};
+      }
+      res.end(JSON.stringify({updated, actions:summary}));
+    } catch {
+      res.writeHead(503).end('null');
+    }
+    return true;
+  }
   if (name === 'motion_lab.html') {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Content-Type', 'text/html;charset=utf-8');
