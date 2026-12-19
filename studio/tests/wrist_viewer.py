@@ -29,7 +29,8 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
                 lines.append('M2 '+base64.b64encode(b+struct.pack('<H',binascii.crc_hqx(b,65535))).decode())
             p.evaluate("s=>link.feed(new TextEncoder().encode(s))",'\n'.join(lines)+'\n')
         p.set_default_timeout(4000)
-        for i in range(5):
+        for i,move in enumerate(['卧推','哑铃推肩','哑铃侧平举','Y字侧平举','卧推']):
+            p.locator('#moves button',has_text=move).click()
             send([1])
             p.click('#record')
             send([2,3,3,2])
@@ -43,6 +44,8 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
             if i==4:p.evaluate('link.lost()')
             else:p.click('#record')
             p.wait_for_function('!run && storage')
+            assert p.evaluate('records[0].exercise')==move
+            assert p.evaluate('records[0].set')==(2 if i==4 else 1)
             assert p.evaluate('records[0].missing')==1
             assert p.evaluate('records[0].rejected')==(3 if i==0 else 2)
             assert p.evaluate('records[0].irregular')==0

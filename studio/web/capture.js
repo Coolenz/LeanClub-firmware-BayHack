@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const moves=['卧推','高位下拉','二头弯举','俯身划船'];
+const moves=['卧推','高位下拉','二头弯举','俯身划船','哑铃推肩','哑铃侧平举','Y字侧平举'];
 let exercise=moves[0], records=[], link, ready=false, last=-Infinity, trace=[], run, message='', storage=false;
 const colors=['#63d7ff','#ffbe73','#77e3ba'];
 $('wrist').value=localStorage.wrist||'';
