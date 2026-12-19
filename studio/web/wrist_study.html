@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手腕轨迹对比 · LeanClub Lab</title>
+<style>
+:root{--ink:#182b39;--muted:#546978;--paper:#f4f6f7;--rule:#dce4e6;--accent:#007662;--warn:#a14c00;--soft:#def3ed}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1320px;margin:auto;padding:24px 32px 56px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,3vw,36px);letter-spacing:-.03em}h2{font-size:20px}h3{font-size:16px}
+small,.dim{font-size:13px;color:var(--muted)}
+header,.flex,.line,.choice{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header,.line{justify-content:space-between}
+header{padding:4px 0 20px;border-bottom:1px solid #bccacd}
+.brand{display:flex;align-items:center;gap:10px;letter-spacing:.12em;font-size:12px;font-weight:700}
+.brand svg{width:31px;color:var(--accent)}.kicker{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.08em}
+.intro{padding:22px 0 18px}.intro p{margin-top:5px}
+button,select{color:inherit;background:white;border:1px solid #cbd6db;border-radius:7px;padding:7px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:var(--accent);color:var(--accent)}
+button[aria-pressed=true]{color:#fff;background:var(--ink);border-color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #32bba0;outline-offset:3px}
+.choice{gap:6px}.choice button{font-size:14px}
+article{background:white;border:1px solid var(--rule);border-radius:14px;margin-bottom:18px;padding:20px 22px}
+nav{padding-bottom:16px;border-bottom:1px solid var(--rule)}
+#selection{margin-top:16px}b{font-weight:600}
+.badge{display:inline-flex;align-items:center;background:var(--soft);color:#006651;padding:3px 9px;border-radius:5px;font-size:13px;font-weight:600}
+.warn{color:var(--warn);background:#fff0da}.weak{color:var(--warn);font-weight:600}
+#counts{margin-top:4px;font-size:14px}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:12px}
+.card{border:1px solid var(--rule);border-radius:9px;overflow:hidden}
+.card>div,.card h3{padding:9px 12px}
+.card h3{display:flex;align-items:center;justify-content:space-between;border-top:3px solid var(--color)}
+.card h3 span{font-weight:600;font-size:12px;color:var(--color);letter-spacing:.06em}
+.card svg{display:block;background:#f8fafb}
+.card .data{display:grid;grid-template-columns:repeat(2,1fr);gap:5px 10px}
+.card .data span{font-size:12px;color:var(--muted)}.card .data b{display:block;font-size:16px;color:var(--ink)}
+svg{display:block;max-width:100%}svg text{font:12px "Segoe UI","Microsoft YaHei",sans-serif;fill:var(--muted)}
+.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.tools label{display:flex;gap:8px;align-items:center}
+#angle{width:115px;accent-color:var(--accent)}#degrees{min-width:36px}
+.key{display:inline-flex;align-items:center;gap:7px}
+.key:before{content:"";width:20px;border-top:2px solid currentColor}.back:before{border-top-style:dashed}
+#legend{margin:12px 0}#timeline{margin:8px 0 4px}
+#note{padding:10px 14px;background:var(--paper);border-radius:7px;line-height:1.75}
+#amplitude{display:grid;grid-template-columns:repeat(auto-fit,minmax(50px,1fr));gap:5px;margin-top:12px}
+#amplitude button{display:grid;justify-items:center;gap:4px;font-size:12px;padding:6px 0;border:1px solid transparent}
+#amplitude button:hover{border-color:var(--accent)}
+#amplitude button[aria-pressed=true]{color:var(--accent);background:var(--soft);border-color:var(--accent)}
+#amplitude i{display:flex;align-items:end;justify-content:center;gap:3px;height:52px;width:100%}
+#amplitude em{display:block;width:20%;max-width:16px}
+.scroll{overflow:auto;width:100%;margin-top:12px}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px;text-align:right}
+td,th{padding:9px 12px;border-bottom:1px solid var(--rule)}
+th{font-weight:500;font-size:13px;color:var(--muted);background:#f6f8f9}
+td:first-child,th:first-child{text-align:left}tbody tr:last-child td{border:0}
+.good{background:#e9f8f3;color:#006455;font-weight:600}
+#results th{min-width:112px}#results th:first-child{min-width:140px}
+.pill{padding:0 9px;font-size:12px;border-radius:5px;line-height:2;text-align:center;display:inline-block}
+#issues .pill{color:var(--warn);border-color:#f2cfaa;background:#fffbf4}
+#issues{margin-top:10px}#rows button{font-size:14px;color:var(--accent);border:none;padding:0;background:none}
+#rows tr.current{background:var(--soft)}#rows tr:hover{background:#f2f7f6}
+.block{margin-top:15px}details{margin-top:16px;border-top:1px solid var(--rule);padding-top:14px}
+summary{font-weight:600;cursor:pointer}details p{margin:9px 0}
+a{color:var(--accent);text-underline-offset:3px}.tag{padding:0 2px;letter-spacing:.04em;font-size:12px}
+@media(max-width:960px){main{padding:20px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){main{padding:12px}article{padding:14px 12px}.card .data{gap:3px}.cards{gap:6px}.card h3,.card>div{padding:7px}.card h3{font-size:14px}.card h3 span{display:none}.card .data b{font-size:13px}.card .data span{font-size:11px}button,select{min-height:40px;padding:6px 9px}.tools{gap:8px}#angle{width:90px}.intro p{font-size:14px}#rows button{min-height:28px}td,th{padding:7px 9px}.kicker{font-size:11px}}
+@media(max-width:360px){.cards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><svg viewBox="0 0 32 25" aria-hidden="true"><path d="M1 15h6l5-11 5 18L22 9l4 6h5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/></svg> LEANCLUB LAB</div><div class="dim" id="size"></div></header>
+<div class="intro">
+<div class="kicker">手腕 IMU　/　03</div>
+<h1>同一次动作，四种轨迹重建</h1>
+<p id="finding"></p>
+</div>
+<article id="viewer">
+<nav class="choice" id="moves" aria-label="选择动作"></nav>
+<div class="line" id="selection">
+  <div><div class="flex"><h2 id="setTitle"></h2><span class="badge" id="truth"></span></div><p id="counts" aria-live="polite"></p></div>
+  <div id="sets" class="choice"></div>
+</div>
+<div class="line block">
+ <div class="tools"><label>查看<select id="rep" aria-label="选择单次"></select></label><button id="prev" aria-label="上一次">←</button><button id="next" aria-label="下一次">→</button></div>
+ <div class="tools dim"><label>水平视角<input id="angle" type="range" min="-180" max="180" step="1" value="0"><output id="degrees">0°</output></label><button id="reset">自动视角</button></div>
+</div>
+<div class="cards" id="panels"></div>
+<div class="line dim" id="legend"><div class="flex"><span class="key">主行程</span><span class="key back">观察到的回程</span><span>○ 起点　● 估计折返</span></div><span id="scale"></span></div>
+<div id="note" class="dim"></div>
+<div class="line block"><h3>每次从起点到折返点的直线距离</h3><small><b style="color:#416387">A 原版</b>　<b style="color:#007662">B 周期约束</b>　数字为 B 的估计值，单位 cm</small></div>
+<div id="amplitude" aria-label="按次选择主行程"></div>
+<div class="line block"><h3>三种计次的发力时刻</h3><small id="duration"></small></div>
+<div id="timeline"></div>
+<p class="dim">每一竖线代表一次估计发力峰。采集页一行按 V2.2 逐帧重放，峰值与屏幕加一时刻有延迟。轨迹切分统一采用这一行的峰。</p>
+</article>
+<article>
+<div class="line"><h2>轨迹稳定性</h2><div class="choice" id="scope"></div></div>
+<p class="dim block" id="sample"></p>
+<div class="scroll"><table id="results"><thead><tr><th>算法</th><th>组内形状差 ↓</th><th>回起点偏差 ↓</th><th>删帧变化 ↓</th><th>模拟误差 ↓</th><th>模拟粗量化 ↓</th></tr></thead><tbody id="metricRows"></tbody></table></div>
+<p class="dim block">绿色为各列最小值。前三项按实测组取中位数。后两项来自同一批有已知位置的模拟动作，不随筛选变化。真实记录没有外部位置参照，回程更接近起点也可能来自算法约束。</p>
+<div class="line block"><h3>按动作看差别</h3><select id="metric" aria-label="选择动作对比指标"><option value="closure">回起点偏差</option><option value="scatter">组内形状差</option><option value="bend">弯曲度</option><option value="span">主程弦长</option><option value="loss">删帧变化</option></select></div>
+<div class="scroll"><table><thead><tr><th>各组中位数</th><th>A 原版</th><th>B 周期约束</th><th>C 陀螺融合</th><th>D 融合＋周期</th></tr></thead><tbody id="byMove"></tbody></table></div>
+<p class="dim">弯曲度越小越接近直线。弯曲度和弦长用于描述动作形状，没有统一的最佳值。</p>
+<details><summary>怎么看这些指标和算法</summary>
+<p>四种方法都用同一批有效帧、同一批发力峰和相同的起止位置索引。主行程和折返取原版竖直位移在峰附近的极值。每次从同一个原点画起，整组使用相同视角，横纵等比例。自动视角取原版主行程水平分量能量最大的方向。投影是腕部测点相对运动，无法判断绝对朝向或器械中心位置。</p>
+<p><b>A 原版</b>　取模块四元数去除重力，三轴使用 0.22 Hz 双向带限积分。<b>B 周期约束</b>　按实测节拍调整积分截止频率，用相邻起点和相邻折返点的位移差估计缓慢漂移。节拍证据不足时退回原版。<b>C 陀螺融合</b>　保留角速度积分中的短时旋转，使用模块姿态校正慢漂。<b>D 融合＋周期</b>　同时应用 C 的姿态与 B 的位移校正。</p>
+<p><b>组内形状差</b>　将各主行程平移到同一起点，沿三维曲线等弧长取 33 点，各自除以起止点直线距离。计算同一连续段中两两轨迹的均方根差，再取中位数。无逐次旋转或镜像。<b>弯曲度</b>　轨迹到起止点连线的均方根垂距占直线距离的比例，数值越小越接近直线。</p>
+<p><b>回起点偏差</b>　观察终点距起点的三维距离，除以主行程起止点间距。只统计原版竖直回程达到 70% 且至少 220 ms 的窗口。主行程需至少 180 ms、竖直变化超过 4.5 cm、四法三维直线距离均至少 5 cm。无效窗口保留计次，不参与形状比较。</p>
+<p><b>删帧变化</b>　每 25 帧删掉第 13 帧，重跑计数与轨迹，在共同时间点去除平移后计算三维均方根差。<b>模拟误差</b>　项目模拟器的 40 条独立配置涵盖五类动作和 2、3 秒节奏。与生成位置去除平移后，统计三维均方根误差的中位数。粗量化列把同一批模拟的陀螺仪 X 原始低 8 位清零，模拟现场观察到的特征。模拟用于开发检查，不能直接推断真实误差。</p>
+</details>
+</article>
+<article>
+<div class="line"><h2>逐组计次对照</h2><small>点击动作组查看轨迹</small></div>
+<div class="scroll"><table><thead><tr><th>来源</th><th>组数</th><th>人工确认</th><th>实时重放</th><th>原离线</th><th>行程法</th><th>后两法与实时一致</th></tr></thead><tbody id="sources"></tbody></table></div>
+<p class="dim block" id="countNote"></p>
+<div id="issues" class="choice"></div>
+<div class="scroll"><table><thead><tr><th>动作与组号</th><th>人工</th><th>实时重放</th><th>原离线</th><th>行程法</th><th>可比行程</th><th>有效回程</th><th>采集时长</th><th>缺帧</th></tr></thead><tbody id="rows"></tbody></table></div>
+<details><summary>计次口径与原始包</summary>
+<p>实时重放使用采集页的 V2.2 计数器，从首帧开始逐帧输入，停止后不补数。原离线为 V2.1，至少需要三个有效峰。行程法为新增离线对照，结合竖直行程的 5 cm 反向变化与加速制动脉冲。三者都统计发力证据，不保证完整回程。</p>
+<p>人工栏中的「—」为未标注。V2.2 重放作为未标注组的参考，未读取屏幕日志。计划次数与预留行数不进入算法或评分。各包使用原始帧验证 CRC、时间、帧数、序号和原始轴值。超过 100 ms 的间断独立重建。</p>
+<div id="provenance" class="dim"></div>
+</details>
+</article>
+<footer class="flex dim">导出数据　<a href="counts.csv">次数</a><a href="windows.csv">逐次切分</a><a href="trajectory.csv">轨迹指标</a><a href="simulation.csv">模拟对照</a><a href="study.json">三维轨迹与明细</a></footer>
+</main>
+<script>
+'use strict';
+const report=/*STUDY*/null;
+const {sets,sources,summary,names}=report;
+const $=id=>document.getElementById(id);
+const moves=[...new Set(sets.map(s=>s.exercise))];
+const c=['#416387','#007662','#9c560f','#705698'];
+const num=(x,k=1)=>x==null?'—':x.toFixed(k);
+const percent=(v,k=1)=>v==null?'—':num(v*100,k)+'%';
+const cm=v=>v==null?'—':num(v*100,2)+' cm';
+const esc=s=>String(s).replace(/[&<>"']/g,x=>'&#'+x.charCodeAt(0)+';');
+const letters='ABCD';
+let current=sets.find(s=>s.exercise==='哑铃侧平举')||sets[0],selection=-1,angle=0;
+function buttons(id,items,selected,callback){
+  $(id).replaceChildren(...items.map(([value,label])=>{
+    const b=document.createElement('button');
+    b.setAttribute('aria-pressed',value===selected);
+    b.textContent=label;
+    b.onclick=()=>callback(value);
+    return b;
+  }));
+}
+$('size').textContent=sources.length+' 份数据 · '+moves.length+' 种动作 · '+sets.length+' 组 · '+summary.frames.toLocaleString()+' 帧';
+const [a,b]=summary.scores;
+const improved=sets.filter(r=>r.scores[1].closure!=null&&r.scores[1].closure<r.scores[0].closure).length;
+const tested=sets.filter(r=>r.scores[1].closure!=null).length;
+$('finding').textContent='周期约束让 '+improved+' / '+tested+' 组的回起点偏差下降。各组中位数从 '+percent(a.closure,2)+' 变为 '+percent(b.closure,2)+'。';
+function scope(i){
+  const group=i===-1?summary:sources[i];
+  buttons('scope',[[-1,'全部'],...sources.map((s,k)=>[k,'数据包 '+(k+1)])],i,scope);
+  $('sample').textContent=group.groups+' 组 · '+group.counts[0].total+' 次实时发力 · '+group.usable+' 条可比主行程 · '+group.complete+' 条达到回程条件';
+  const rows=names.map((_,j)=>[group.scores[j].scatter,group.scores[j].closure,group.scores[j].loss,...report.fixtures.map(f=>f[j])]);
+  $('metricRows').innerHTML=rows.map((row,j)=>'<tr><td style="color:'+c[j]+'"><b>'+letters[j]+'　'+names[j]+'</b></td>'+
+    row.map((v,h)=>'<td class="'+(v!=null&&v===Math.min(...rows.map(x=>x[h]??Infinity))?'good':'')+'">'+(h<2?percent(v,2):cm(v))+'</td>').join('')+'</tr>').join('');
+  function describe(){
+    const metric=$('metric').value;
+    const render=['loss','span'].includes(metric)?cm:v=>percent(v,2);
+    $('byMove').innerHTML=moves.map(m=>{
+      const group=sets.filter(s=>s.exercise===m&&(i<0||s.pack===i));
+      if(!group.length)return '';
+      const row=names.map((_,k)=>{
+        const vs=group.map(s=>s.scores[k][metric]).filter(Number.isFinite).sort((a,b)=>a-b);
+        return vs.length?(vs[Math.floor(vs.length/2)]+vs[Math.floor((vs.length-1)/2)])/2:null;
+      });
+      const best=['span','bend'].includes(metric)?Infinity:Math.min(...row.map(v=>v??Infinity));
+      return '<tr><td>'+esc(m)+'</td>'+row.map(v=>'<td class="'+(v===best?'good':'')+'">'+render(v)+'</td>').join('')+'</tr>';
+    }).join('');
+  }
+  $('metric').onchange=describe;describe();
+}
+function counts(){
+  $('sources').innerHTML=sources.map((s,i)=>'<tr><td>数据包 '+(i+1)+'</td><td>'+s.groups+'</td><td>'+(s.labeled?s.actual+' 次 / '+s.labeled+' 组':'—')+'</td>'+
+    s.counts.map(v=>'<td>'+v.total+'</td>').join('')+'<td>'+s.counts.slice(1).map(v=>v.agree+'/'+s.groups).join('　·　')+'</td></tr>').join('');
+  $('countNote').textContent='在 '+summary.labeled+' 组人工确认记录上，三种方法分别有 '+summary.counts.map(x=>x.exact??'—').join(' / ')+' 组计次吻合。删去约 4% 帧后，分别有 '+summary.counts.map(x=>x.unchanged).join(' / ')+' 组读数保持不变。下方列出有分歧的组。';
+  $('issues').replaceChildren(...sets.filter(s=>new Set(s.counts).size>1).map(s=>{
+    const button=document.createElement('button');
+    button.className='pill';button.textContent=s.exercise+' '+s.setNo+' 组　'+s.counts.join(' / ');
+    button.onclick=()=>show(s,true);return button;
+  }));
+  const ordered=sets.slice().sort((a,b)=>a.pack-b.pack||moves.indexOf(a.exercise)-moves.indexOf(b.exercise)||a.setNo-b.setNo);
+  $('rows').innerHTML=ordered.map((s,i)=>'<tr><td><button data-row="'+i+'">'+esc(s.exercise)+' · '+s.setNo+' 组</button></td><td>'+(s.actual??'—')+'</td>'+
+    s.counts.map(n=>'<td class="'+(n!==(s.actual??s.counts[0])?'weak':'')+'">'+n+'</td>').join('')+'<td>'+s.indices.length+'</td><td>'+s.indices.filter(i=>s.reps[i].returned).length+'</td><td>'+num(s.durationMs/1000)+' s</td><td>'+s.missing+'</td></tr>').join('');
+  $('rows').querySelectorAll('button').forEach(el=>{el.onclick=()=>show(ordered[el.dataset.row],true);el.parentNode.parentNode.classList.toggle('current',ordered[el.dataset.row]===current)});
+  $('provenance').innerHTML=sources.map((s,i)=>'<p style="overflow-wrap:anywhere">数据包 '+(i+1)+'　'+esc(s.name)+'<br>SHA-256　'+esc(s.sha256)+'</p>').join('');
+}
+
+function autoAngle(){
+  let xx=0,xy=0,yy=0;
+  for(const w of current.reps){
+    if(!w?.out)continue;
+    const base=current.trace[w.start];
+    for(let i=w.start;i<=w.turn;i++){
+      const x=current.trace[i][2]-base[2],y=current.trace[i][3]-base[3];
+      xx+=x*x;xy+=x*y;yy+=y*y;
+    }
+  }
+  return Math.round(Math.atan2(2*xy,xx-yy)*90/Math.PI);
+}
+function show(s,scroll=false){
+  current=s;selection=-1;
+  buttons('moves',moves.map(m=>[m,m]),s.exercise,m=>show(sets.find(x=>x.exercise===m)));
+  const list=sets.filter(r=>r.exercise===s.exercise).sort((a,b)=>a.pack-b.pack||a.setNo-b.setNo);
+  buttons('sets',list.map(x=>[x,(list.some(y=>y.pack!==s.pack)?'包'+(x.pack+1)+' · ':'')+'第 '+x.setNo+' 组']),s,show);
+  $('setTitle').textContent=s.exercise+' · 第 '+s.setNo+' 组';
+  $('truth').className='badge'+(s.actual==null?' warn':'');
+  $('truth').textContent=s.actual==null?'以实时重放为参考':'人工 '+s.actual+' 次';
+  $('counts').textContent='实时重放 '+s.counts[0]+' 次　原离线 '+s.counts[1]+' 次　行程法 '+s.counts[2]+' 次';
+  $('duration').textContent=num(s.durationMs/1000,2)+' s · 缺失 '+s.missing+' 帧 · 剔除全零加速度 '+s.dropped+' 帧';
+  $('rep').replaceChildren(new Option('全部叠加',-1),...s.reps.map((r,i)=>new Option('第 '+(i+1)+' 次'+(s.indices.includes(i)?'':' · 存疑'),i)));
+  $('prev').disabled=$('next').disabled=!s.reps.length;
+  $('angle').value=angle=autoAngle();
+  counts();draw();
+  if(scroll)$('viewer').scrollIntoView({block:'start'});
+}
+function select(i){
+  const n=current.reps.length;
+  selection=i>n-1?-1:i< -1?n-1:i;
+  $('rep').value=selection;draw();
+}
+$('prev').onclick=()=>select(selection-1);$('next').onclick=()=>select(selection+1);
+$('rep').onchange=e=>select(+e.target.value);
+$('angle').oninput=e=>{angle=+e.target.value;draw()};
+$('reset').onclick=()=>{$('angle').value=angle=autoAngle();draw()};
+const line=(x,y,x2,y2,color,w=1)=>'<path d="M'+x+' '+y+' L'+x2+' '+y2+'" stroke="'+color+'" stroke-width="'+w+'"/>';
+const txt=(x,y,t,anchor='start')=>'<text text-anchor="'+anchor+'" x="'+x+'" y="'+y+'">'+t+'</text>';
+const svg=(w,h,title,content)=>'<svg width="100%" height="'+h+'" viewBox="0 0 '+w+' '+h+'" role="img" aria-label="'+esc(title)+'">'+content+'</svg>';
+function timeline(){
+  const s=current,w=$('timeline').clientWidth,h=116;
+  const W=w-112,X=t=>90+W*t/(s.durationMs||1);
+  let html='';
+  const ticks=w<460?3:6;
+  for(let i=0;i<=ticks;i++){
+    const t=s.durationMs*i/ticks,x=X(t);
+    html+=line(x,4,x,90,'#e4e8eb')+txt(x,108,num(t/1000),'middle');
+  }
+  s.peaks.forEach((list,j)=>{
+    const y=17+29*j;
+    html+=txt(0,y+4,['实时重放','原离线','行程法'][j]+' '+list.length)+line(90,y,w-22,y,'#d3dce1');
+    for(let i=0;i<list.length;i++){
+      const selected=j===0&&selection===i;
+      html+=line(X(list[i]),y-8,X(list[i]),y+8,selected?'#a14c00':['#007662','#416387','#705698'][j],selected?6:3);
+    }
+  });
+  $('timeline').innerHTML=svg(w,h,'三种方法估计的发力峰，时间单位为秒',html);
+}
+function draw(){
+  const s=current;
+  $('degrees').textContent=angle+'°';
+  const rad=angle*Math.PI/180;
+  let x0=0,x1=0,y0=0,y1=0;
+  const curves=names.map((_,k)=>{
+    const idx=2+3*k;
+    return s.reps.map((r,i)=>{
+      if(!r)return null;
+      const start=s.trace[r.start];
+      const pts=[];
+      for(let j=r.start;j<=r.end;j++){
+        const p=s.trace[j],x=((p[idx]-start[idx])*Math.cos(rad)+(p[idx+1]-start[idx+1])*Math.sin(rad))*100;
+        const y=(p[idx+2]-start[idx+2])*100;
+        x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+        pts.push([x,y]);
+      }
+      return {pts,turn:r.turn-r.start,valid:s.indices.includes(i)};
+    });
+  });
+  $('panels').innerHTML=names.map((n,k)=>{
+    const m=s.scores[k];
+    return '<div class="card" style="--color:'+c[k]+'"><h3>'+n+'<span>'+letters[k]+'</span></h3><section></section><div class="data">'+
+      [['组内形状差',percent(m.scatter)],['回起点偏差',percent(m.closure)],['弯曲度',percent(m.bend)],['主程弦长',m.span==null?'—':num(100*m.span)+' cm']].map(([a,b])=>'<span>'+a+'<b>'+b+'</b></span>').join('')+'</div></div>';
+  }).join('');
+  const slots=$('panels').querySelectorAll('section'),w=Math.min(...[...slots].map(e=>e.clientWidth)),h=Math.min(300,Math.max(196,w*.91));
+  const unit=Math.min((w-28)/Math.max(10,x1-x0),(h-55)/Math.max(10,y1-y0));
+  const X=x=>+(w/2+unit*(x-(x0+x1)/2)).toFixed(2),Y=y=>+((h-23)/2-unit*(y-(y0+y1)/2)).toFixed(2);
+  const dist=[1,2,5,10,20,50,100].find(v=>v*unit>=23)||100;
+  $('scale').textContent='同一比例 · 每格 '+dist+' cm · 图中数值按整组统计';
+  slots.forEach((el,k)=>{
+    let html='';
+    for(let x=0;X(x)<w;x+=dist)html+=line(X(x),0,X(x),h-25,x?'#e4eaee':'#ccd8de');
+    for(let x=-dist;X(x)>0;x-=dist)html+=line(X(x),0,X(x),h-25,'#e4eaee');
+    for(let y=0;Y(y)>0;y+=dist)html+=line(0,Y(y),w,Y(y),y?'#e4eaee':'#ccd8de');
+    for(let y=-dist;Y(y)<h-25;y-=dist)html+=line(0,Y(y),w,Y(y),'#e4eaee');
+    html+=line(12,h-12,12+unit*dist,h-12,'#637b87',2)+txt(unit*dist+18,h-8,dist+' cm');
+    const path=(ps,dash)=>'<path d="M'+ps.map(([x,y])=>X(x)+' '+Y(y)).join(' L')+'" fill="none" stroke-linecap="round" stroke-linejoin="round"'+(dash?' stroke-dasharray="4 4"':'')+'/>';
+    curves[k].forEach((r,i)=>{
+      if(!r||selection!==-1&&i!==selection)return;
+      const color=r.valid?c[k]:'#b44911',alpha=selection===-1&&s.reps.length>2?.52:1;
+      const [x,y]=r.pts[r.turn];
+      html+='<g stroke="'+color+'" stroke-width="'+(selection===-1?1.7:2.6)+'" opacity="'+alpha+'">'+
+        path(r.pts.slice(0,r.turn+1),false)+path(r.pts.slice(r.turn),true)+
+        '<circle cx="'+X(x)+'" cy="'+Y(y)+'" r="2" fill="'+color+'"/></g>';
+    });
+    if(!s.reps.length||selection>=0&&!s.reps[selection])html+=txt(w/2,h/2,'无法切分主行程','middle');
+    else html+='<circle cx="'+X(0)+'" cy="'+Y(0)+'" r="4" fill="white" stroke="#263948" stroke-width="2"/>';
+    el.innerHTML=svg(w,h,names[k]+' · 手腕轨迹，单位厘米',html);
+  });
+  const r=s.reps[selection];
+  const desc=selection<0?'本组 '+s.indices.length+' 条主行程可比较，其中 '+s.indices.filter(i=>s.reps[i].returned).length+' 条达到回程条件。':
+    '第 '+(selection+1)+' 次　发力 '+num(s.peaks[0][selection]/1000,2)+' s　实时加一 '+num(s.detected[selection]/1000,2)+' s　'+
+    (r?'折返 '+num(s.trace[r.turn][0]/1000,2)+' s。'+(r.returned?'达到回程条件。':'回程证据不足。'):'缺少折返证据。');
+  $('note').textContent=desc+(s.indices.length<s.reps.length?' 存疑窗口用棕色标记，不纳入轨迹指标。':'')+
+    (s.counts[0]<3?' 该段不足三峰，原离线计次和周期约束都可能无法启用。':'')+
+    (new Set(s.counts).size>1?' 三种读数有分歧，建议对照下面的发力时刻复核。':'');
+  const spans=s.reps.map(r=>[2,5].map(k=>r?100*Math.hypot(...[0,1,2].map(j=>s.trace[r.turn][k+j]-s.trace[r.start][k+j])):null));
+  const max=Math.max(1,...spans.flat());
+  $('amplitude').replaceChildren(...spans.map((values,i)=>{
+    const el=document.createElement('button');
+    el.innerHTML='<b>'+num(values[1])+'</b><i>'+values.map((x,k)=>'<em style="background:'+c[k]+';height:'+(x/max*100)+'%"></em>').join('')+'</i>第 '+(i+1)+' 次';
+    el.setAttribute('aria-pressed',selection===i);
+    el.setAttribute('aria-label','第 '+(i+1)+' 次，原版 '+num(values[0])+' 厘米，周期约束 '+num(values[1])+' 厘米');
+    el.onclick=()=>{select(selection===i?-1:i);$('amplitude').children[i].focus({preventScroll:true})};
+    return el;
+  }));
+  timeline();
+}
+scope(-1);show(current);window.addEventListener('resize',draw);
+</script>
+</body>
+</html>
