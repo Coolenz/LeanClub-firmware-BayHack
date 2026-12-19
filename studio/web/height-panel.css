@@ -1,0 +1,43 @@
+#heightDialog{width:min(964px,96vw);max-height:94dvh;padding:18px 24px 20px;overscroll-behavior:contain;font-size:14px}
+#heightDialog .modalhead{border:0;padding:0;min-height:36px}
+#heightDialog .tag{color:#285cd4;background:#eef4ff}
+#heightDialog .vh-record{flex-wrap:wrap;color:var(--muted);font-size:13px;margin:6px 0 12px;gap:6px 18px}
+#vhName,#vhReference{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
+#vhName{max-width:360px;color:#233957}#vhMethod{margin-left:auto}
+#heightDialog .vh-editor{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#f7fafe}
+#heightDialog svg{stroke:none;fill:none;width:100%;height:auto;display:block}
+#heightDialog #vhWave{height:79px;cursor:crosshair;touch-action:none}
+#heightDialog .vh-time{padding:5px 13px;gap:12px;flex-wrap:wrap;font-size:13px;color:#526480}
+#heightDialog label{display:flex;align-items:center;gap:6px;margin:0;font-weight:400}
+#heightDialog input[type=number]{margin:0;background:white;padding:4px;width:85px;height:30px;border-radius:6px}
+#heightDialog button{height:34px;font-size:13px}
+#heightDialog .vh-time button{color:var(--blue);height:30px;font-size:13px}
+#heightDialog .vh-time small,#vhInfo{font-size:12px}
+#vhWarn{border-left:3px solid #e4a33c;background:#fff8e9;color:#855209;font-size:13px;padding:6px 12px;margin:12px 0 0}
+#heightDialog .vh-phases{justify-content:space-between;margin:16px 0 9px}
+#vhPhase{gap:1px}
+#heightDialog #vhPhase button{height:28px;min-width:52px;padding:0 10px}
+.vh-phases b,.vh-phases span{font-size:12px;color:#27446b;font-weight:400}
+.vh-phases b:before,.vh-phases span:before{content:"";display:inline-block;vertical-align:middle;width:21px;margin-right:6px;border-top:3px solid #265ef1}
+.vh-phases span:before{border-top:2px dashed #00856c}
+#vhStats{border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:12px 36px;padding:11px 0}
+#vhStats span{font-size:12px;color:#586a83}#vhStats strong{font-size:16px;margin-left:8px;color:#152843}
+#vhPlots{display:flex;gap:16px}#vhPlots>div{min-width:0;flex:1;padding-top:8px;border-top:1px solid var(--line)}
+#vhPlots h3{line-height:1.4;font-size:13px;margin:0 0 3px;display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
+#vhPlots h3 span{color:#245ee6}#vhPlots svg{height:206px;cursor:crosshair}
+#vhPlots small{color:#53657e;display:block;text-align:right;font-size:12px}
+#heightDialog .vh-cursor{display:flex;gap:12px;white-space:nowrap;margin:8px 0}
+#heightDialog input[type=range]{padding:0;border:0;flex:1;min-width:50px;accent-color:var(--blue);margin:0}
+#vhValue{color:var(--blue);min-width:38px;text-align:right;font-weight:600}
+#heightDialog #vhInfo{color:#526681;margin:10px 0;line-height:1.6}
+#heightDialog .vh-actions{border-top:1px solid var(--line);padding-top:12px;flex-wrap:wrap}
+#vhReference{color:#087463;flex:1;font-size:12px}
+@media(max-width:790px){#heightDialog{padding:13px}#heightDialog .vh-time small{display:none}
+#vhPlots{flex-wrap:wrap}#vhPlots>div{flex:1 1 40%}#heightDialog .vh-actions span{flex-basis:100%;order:5}
+#vhMethod{margin-left:0}#vhStats{gap:5px 18px}#vhStats strong{font-size:14px}#vhPlots svg{height:182px}}
+@media(max-width:540px){#heightDialog .vh-time{padding:6px;gap:4px}#heightDialog .vh-time input{width:70px}
+#heightDialog #vhPhase button{min-width:42px;padding:0 5px}
+#vhPlots{gap:9px}#vhPlots h3{font-size:12px;gap:1px}#vhPlots h3 span{display:block;flex-basis:100%}
+#vhPlots small{font-size:11px}#heightDialog .vh-actions{gap:4px}#heightDialog .vh-actions button{padding:0 6px}
+.vh-phases b:before,.vh-phases span:before{width:11px;margin-right:3px}.commands .files{flex-wrap:wrap;justify-content:flex-end}
+.commands .files #heightReview{font-size:12px;padding:0 5px}#algorithm{max-width:129px;font-size:12px}}

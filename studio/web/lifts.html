@@ -1,0 +1,30 @@
+<section id="liftBoard" aria-label="升降监看">
+  <div id="liftQuality" role="status" hidden></div>
+  <div class="liftTotal">
+    <div>
+      <div class="liftLabel" id="liftLabel">已完成</div>
+      <div class="liftNumber"><strong id="repCount" aria-live="polite">0</strong>次</div>
+    </div>
+    <div class="liftStats">
+      <span id="liftPhase">等待升降</span>
+      <div><span id="liftWhich">上次行程</span><b id="liftRange">—</b></div>
+      <div><span>往返用时</span><b id="liftTime">—</b></div>
+    </div>
+  </div>
+  <div class="liftPlotHead"><h3>升降轨迹 <small>cm</small></h3><span id="liftWindow"></span></div>
+  <div class="liftChart"><canvas id="liftChart" aria-label="相对高度随时间的变化，圆点标出每次折返"></canvas></div>
+  <div class="liftPlotHead"><h3>逐次轨迹</h3><span id="liftSelection"></span></div>
+  <div class="liftSelector">
+    <button id="allLifts" aria-pressed="true">全部</button>
+    <div id="liftList" role="group" aria-label="查看单次轨迹"></div>
+  </div>
+  <div class="liftSettings">
+    <label for="liftGate" title="首次单程至少达到此高度，回程达到单程的 70% 后计次">最小行程</label>
+    <select id="liftGate" aria-label="最小升降行程">
+      <option value="8">8 cm</option><option value="15" selected>15 cm</option>
+      <option value="25">25 cm</option><option value="35">35 cm</option>
+    </select>
+    <button class="plain" id="liftReset" hidden>重新计次</button>
+    <span id="liftRule">完整往返计 1 次</span>
+  </div>
+</section>

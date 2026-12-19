@@ -1,0 +1,28 @@
+<dialog id="heightDialog" aria-labelledby="heightTitle">
+  <div class="row modalhead"><h2 id="heightTitle">按高度对比</h2><span class="tag" id="vhVersion">V5 离线分析</span>
+    <button type="button" class="plain icon right" id="heightClose" aria-label="关闭高度对比">✕</button></div>
+  <div class="row vh-record"><strong id="vhName"></strong><span id="vhMethod"></span></div>
+  <div class="vh-editor">
+    <svg id="vhWave" role="img" aria-label="竖直位移随时间变化，拖动选择分析区间"></svg>
+    <div class="row vh-time">
+      <label>起点 <input type="number" inputmode="decimal" min="0" step="any" id="vhStart" aria-label="起点秒数"> 秒</label>
+      <label>终点 <input type="number" inputmode="decimal" min="0" step="any" id="vhEnd" aria-label="终点秒数"> 秒</label>
+      <button class="plain" id="vhFull">全段</button>
+      <small class="right">拖选曲线或输入时间，可选单次动作</small>
+    </div>
+  </div>
+  <div id="vhWarn" role="status" hidden></div>
+  <div class="row vh-phases">
+    <div class="switch row" id="vhPhase" aria-label="运动方向"><button data-part="all" class="selected" aria-pressed="true">全部</button><button data-part="up" aria-pressed="false">上升</button><button data-part="down" aria-pressed="false">下降</button></div>
+    <div class="row right"><b>当前</b><span id="vhLegend" hidden>参考</span></div>
+  </div>
+  <div id="vhStats"></div>
+  <div id="vhPlots"></div>
+  <label class="vh-cursor">相对高度 <input id="vhLevel" type="range" min="0" max="100" step="5" value="50"><output id="vhValue" for="vhLevel">50%</output></label>
+  <p id="vhInfo"></p>
+  <div class="row vh-actions">
+    <button id="vhPin" class="primary">设为参考</button><button id="vhClear" class="plain" hidden>清除参考</button>
+    <span id="vhReference"></span>
+    <button id="vhDownload" class="right">导出对比 JSON</button>
+  </div>
+</dialog>

@@ -1,0 +1,72 @@
+/* The trajectory and the lift count share one playback cursor. */
+@media(min-width:901px){.workspace{grid-template-columns:minmax(0,1fr) clamp(346px,32vw,485px)}}
+#stage:after{content:none}
+#liftHud{display:none}
+.expanded #liftHud{display:block;position:absolute;top:8px;right:20px;background:#ffffffed;color:#2459f2;padding:10px 18px;font-size:clamp(18px,3vw,44px);font-weight:700;border-radius:14px;pointer-events:none}
+.liftLegend,#focusLift{position:absolute;left:22px;border:1px solid #dfe7f4;border-radius:9px;background:#ffffffee;font-size:12px;color:#415570}
+.liftLegend{display:flex;bottom:16px;gap:16px;padding:9px 12px;pointer-events:none}
+.liftLegend span{display:flex;align-items:center;gap:5px}
+.liftLegend span:before{content:'';width:16px;height:4px;border-radius:6px;background:#00ad97}
+.liftLegend span:nth-child(2):before{background:#2b59ef}
+.liftLegend span:last-child:before{background:#ff7238;width:8px;height:8px}
+#focusLift{top:32px;height:30px;color:var(--blue)}
+.datahead{gap:6px}
+#liftQuality{font-size:12px;line-height:1.5;color:#254d81;background:#edf4ff;padding:6px 10px;border-radius:8px}
+#liftQuality[data-warn="true"]{color:#7b4605;background:#fff4d9}
+.datahead button.plain{color:#516784;font-size:13px;padding:0 5px}
+.datahead h2{margin-right:6px}
+#liftBoard{display:flex;flex:1;min-width:0;flex-direction:column;padding-bottom:13px;gap:11px}
+.liftTotal{display:flex;align-items:center;gap:14px;padding:17px 20px;background:linear-gradient(115deg,#eff5ff,#f6f9ff);border-radius:14px}
+.liftTotal>div:first-child{min-width:37%}
+.liftLabel,.liftStats>div,.liftSettings,.liftPlotHead small,.liftPlotHead>span{color:#60738e;font-size:13px;font-weight:400}
+.liftNumber{display:flex;align-items:baseline;gap:7px;color:#557194;font-size:16px}
+#repCount{font:700 clamp(54px,5.3vw,88px)/1.04 'Segoe UI',sans-serif;color:#2057ed;letter-spacing:-.05em}
+.liftStats{display:flex;gap:7px;flex-direction:column;flex:1;min-width:130px}
+.liftStats>div,.liftPlotHead,.liftSettings{display:flex;justify-content:space-between;align-items:center}
+.liftStats b{color:#263b59;font-size:15px;font-weight:600}
+#liftPhase{display:flex;align-items:center;gap:5px;color:#3e5d90;align-self:flex-end;font-weight:600;font-size:13px}
+#liftPhase:before{content:'';height:7px;width:7px;border-radius:50%;background:currentColor}
+#liftPhase[data-dir="up"]{color:#008470}
+#liftPhase[data-dir="down"]{color:#255de8}
+#liftPhase[data-dir="up"]:before,#liftPhase[data-dir="down"]:before{content:'↑';height:auto;width:auto;background:none;font-size:16px}
+#liftPhase[data-dir="down"]:before{content:'↓'}
+.liftPlotHead{margin-top:3px}
+.liftPlotHead h3{font-size:14px;font-weight:600}
+.liftPlotHead small{margin-left:5px}
+.liftPlotHead>span{font-size:12px}
+.liftChart{position:relative;min-height:116px;flex:1}
+#liftChart{position:absolute;inset:0;width:100%;height:100%}
+.liftSelector,#liftList{display:flex;min-width:0;gap:6px;align-items:flex-start}
+#liftList{overflow-x:auto;scrollbar-width:thin;padding-bottom:3px}
+.liftSelector button{height:34px;padding:0 10px;min-width:38px;border-radius:8px;font-size:13px;color:#476181;flex-shrink:0}
+.liftSelector button[aria-pressed="true"]{color:white;background:#2459f2;border-color:#2459f2}
+.liftSettings{border-top:1px solid #e9eef7;justify-content:flex-start;gap:9px;padding-top:11px}
+.liftSettings select{background-color:white;font-size:13px;padding:0 7px;color:#29405f;height:32px}
+#liftRule,#liftReset{margin-left:auto;font-size:12px}
+#liftReset{color:var(--blue);padding:0}
+.commands .files{flex-wrap:wrap;justify-content:flex-end}
+@media(max-height:820px) and (min-width:901px){
+ #liftBoard{gap:7px;padding-bottom:10px}.liftTotal{padding:12px 18px}.liftSettings{padding-top:7px}
+ .liftChart{min-height:96px}.liftStats{gap:5px}
+}
+@media(max-width:1100px){.liftTotal{padding:14px}.commands .files{gap:3px}.commands button.plain{padding:0 4px;font-size:13px}.commands #algorithm{font-size:13px;padding:0 6px}}
+@media(max-width:900px){
+ .readout{order:-1}
+ #liftBoard{display:grid;grid-template-columns:1fr 1.2fr;grid-template-rows:auto 1fr auto auto;gap:7px 18px}
+ .liftTotal{grid-row:1/3}.liftChart{min-height:105px}.liftSettings{grid-column:1/-1;padding-top:6px}.liftSelector{align-items:center}
+ .scene{min-height:410px}.commands .files{justify-content:flex-start}
+}
+@media(max-width:610px){
+ .expanded #liftHud{top:30px;right:10px;padding:7px 10px}
+ .datahead{min-height:44px}.datahead h2{margin-right:0}.datahead button.plain{font-size:12px}
+ #liftBoard{display:flex;gap:6px;padding-bottom:9px}.liftTotal{padding:9px 18px}
+ .liftStats{gap:3px}.liftStats b{font-size:14px}.liftChart{min-height:95px}
+ .liftPlotHead{margin-top:0}.liftSettings{padding-top:6px}.liftSettings select{height:30px}
+ .liftLegend{left:10px;bottom:9px;font-size:11px;gap:9px;padding:6px 7px}
+ #focusLift{left:12px;top:23px}.scene{min-height:370px}
+ .liftSelector button{padding:0 8px;min-width:32px;height:30px}
+ .commands .files{justify-content:space-between;width:100%;gap:2px}
+ .commands #algorithm,.commands .files button.plain{font-size:12px;padding:0 3px;height:32px}
+ .commands #clips{max-width:54%}
+}
+@media(max-width:420px){.commands .files #load,.commands .files #save{font-size:0}.commands .files #algorithm{max-width:99px}.hz{font-size:12px;gap:3px}.liftSettings{font-size:12px}.datahead{gap:3px}}
