@@ -32,6 +32,7 @@ test('mixed rates, independent origins and open return',()=>{
 test('unobservable recovery is not manufactured',()=>{
   const {frames,windows}=fixture();
   for(const f of frames.slice(windows[2].turn)) f.g[1]=0;
+  assert.equal(solve(frames,windows).reps[2].xyz.at(-1),null);
   assert.equal(solve(frames,windows).reps[2].position.at(-1),null);
 });
 test('reject gaps, bad attitude and insufficient motion',()=>{
@@ -44,4 +45,32 @@ test('reject gaps, bad attitude and insufficient motion',()=>{
   frames[7].q[0]=1;
   for(const f of frames) f.a[1]=0;
   assert.throws(()=>solve(frames,windows),/axis/);
+});
+test('pure axial acceleration stays straight, without a synthetic bend',()=>{
+  const {frames,windows}=fixture();
+  const {reps}=solve(frames,windows);
+  for(const rep of reps) for(const [i,p] of rep.xyz.entries()){
+    assert.deepEqual(p,[0,rep.position[i],0]);
+  }
+});
+test('off-axis pulses survive, signs reverse, endpoints remain open',()=>{
+  const {frames,windows}=fixture();
+  const cal=solve(frames,windows).cal,w=windows[2];
+  function run(sign){
+    for(let i=w.start;i<=w.end;i++){
+      const u=(i-w.start)/50;
+      frames[i].a[0]=sign*.04*Math.sin(Math.PI*u);
+      frames[i].a[2]=1+.03*Math.sin(2*Math.PI*u);
+    }
+    return solveRep(frames,w,cal);
+  }
+  const pos=run(1),neg=run(-1);
+  assert.deepEqual(pos.xyz[0],[0,0,0]);
+  assert.ok(pos.xyz.at(-1)[0]>.01);
+  assert.ok(pos.xyz.some(p=>Math.abs(p[2])>.005));
+  for(const [i,[x,y,z]] of pos.xyz.entries()){
+    assert.ok(Math.abs(x+neg.xyz[i][0])<1e-10);
+    assert.equal(pos.position[i],y);
+    assert.equal(neg.xyz[i][2],z);
+  }
 });

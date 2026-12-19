@@ -1,5 +1,5 @@
 'use strict';
-// Offline single-axis chest / bench press estimator. Input: decoded Motion frames
+// Offline chest / bench press estimator. Input: decoded Motion frames
 // and detected {start,turn,end} indices (inclusive). Requires a consistent mount.
 // Output unit: mean forward stroke of the two calibration reps. Never cm.
 // The return is a proxy for this mounting orientation, not sensed translation.
@@ -73,6 +73,34 @@ function calibrate(frames,windows) {
   const mean=k=>(reps[0][k].at(-1)+reps[1][k].at(-1))*.5;
   return {axis,forwardScale:mean('forward'),returnDegrees:mean('backward')};
 }
+// Recover both transverse components in the same reference frame as the
+// gravity-corrected acceleration. Fit velocity using the tridiagonal normal
+// equations for integral |v' - a_perp|^2 + lambda^2 |v|^2 dt.
+// Rest at both boundaries is assumed for velocity only. Position is open.
+// A 0.25 s damping time limits drift from attitude error; slow lateral
+// motion can be attenuated. This estimate is not calibrated 3D ground truth.
+function transverse({t,acceleration},axis,scale) {
+  const lambda=4, last=t.length-1;
+  const residual=acceleration.map(a=>{
+    const along=dot(a,axis);
+    return a.map((x,j)=>x-along*axis[j]);
+  });
+  const diagonal=new Float64Array(last+1);
+  const rhs=Array.from({length:last+1},()=>[0,0,0]);
+  for(let i=1;i<last;i++){
+    const left=t[i]-t[i-1],right=t[i+1]-t[i];
+    const factor=i===1?0:1/(left*diagonal[i-1]);
+    diagonal[i]=1/left+1/right+lambda*lambda*(left+right)/2-factor/left;
+    for(let j=0;j<3;j++)
+      rhs[i][j]=(residual[i-1][j]-residual[i+1][j])/2+factor*rhs[i-1][j];
+  }
+  for(let i=last-1;i>0;i--){
+    const dt=t[i+1]-t[i];
+    for(let j=0;j<3;j++) rhs[i][j]=(rhs[i][j]+rhs[i+1][j]/dt)/diagonal[i];
+  }
+  const d=[0,1,2].map(j=>integrate(t,rhs.map(v=>v[j]/scale)));
+  return t.map((_,i)=>d.map(row=>row[i]));
+}
 function solveRep(frames,window,cal) {
   const leg=readLeg(frames,window);
   const {forward,backward,gaps,signed}=stroke(leg,cal.axis);
@@ -80,7 +108,9 @@ function solveRep(frames,window,cal) {
   const returnObserved=backward.at(-1)>=1;
   for(const deg of backward.slice(1))
     position.push(returnObserved?peak-deg/cal.returnDegrees:null);
-  return {position,elapsed:leg.t,gaps,peak,returnObserved,forwardObserved:signed>.005};
+  const offset=transverse(leg,cal.axis,cal.forwardScale);
+  const xyz=position.map((u,i)=>u===null?null:cal.axis.map((v,j)=>u*v+offset[i][j]));
+  return {position,xyz,elapsed:leg.t,gaps,peak,returnObserved,forwardObserved:signed>.005};
 }
 function solve(frames,windows) {
   const cal=calibrate(frames,windows.slice(0,2));
