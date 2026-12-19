@@ -13,10 +13,10 @@ typedef struct {
     int i2c_port,sda_io_num,scl_io_num,clk_source,glitch_ignore_cnt;
     struct { bool enable_internal_pullup; } flags;
 } i2c_master_bus_config_t;
-typedef struct { int dev_addr_length,device_address,scl_speed_hz; } i2c_device_config_t;
-enum {ESP_OK=0, ESP_ERR_INVALID_ARG, ESP_ERR_NOT_FOUND, ESP_ERR_TIMEOUT, I2C_NUM_0=0,
+typedef struct { int dev_addr_length,device_address,scl_speed_hz,scl_wait_us; } i2c_device_config_t;
+enum {ESP_OK=0, ESP_ERR_INVALID_ARG, ESP_ERR_NOT_FOUND, ESP_ERR_TIMEOUT, ESP_ERR_INVALID_STATE, I2C_NUM_0=0,
       CONFIG_MOTION_SDA=17, CONFIG_MOTION_SCL=16, I2C_CLK_SRC_DEFAULT=0, I2C_ADDR_BIT_LEN_7=7};
-static int64_t now;
+static int64_t now,last_write;
 static int calls,probes,exists,fail_reg,writes,fail_write,bus_timeout;
 static int resets, fail_new, fail_add, fail_remove, fail_delete, fail_gpio;
 static bool attached, created;
@@ -61,6 +61,7 @@ static int i2c_new_master_bus(const i2c_master_bus_config_t *cfg, void **bus) {
 }
 static int i2c_master_bus_add_device(void *bus, const i2c_device_config_t *dev,void **imu) {
     assert(bus==map && dev->device_address==0x23 && dev->scl_speed_hz==100000);
+    assert(dev->scl_wait_us==5000);
     assert(created && !attached);
     if(fail_add)return ESP_ERR_TIMEOUT;
     attached=true;
@@ -69,25 +70,254 @@ static int i2c_master_bus_add_device(void *bus, const i2c_device_config_t *dev,v
 }
 static int i2c_master_probe(void *bus,int addr,int timeout) {
     probes++;
-    assert(bus==map && created && attached && addr==0x23 && timeout>0);
+    assert(bus==map && created && attached && addr==0x23 && timeout==20);
     if(bus_timeout) return ESP_ERR_TIMEOUT;
     return exists?ESP_OK:ESP_ERR_NOT_FOUND;
 }
 static int i2c_master_transmit_receive(void *dev,const uint8_t *reg,size_t n,void *dst,size_t len,int timeout) {
-    assert(dev==map && created && attached && n==1 && timeout>0 && *reg + len <= 0x32);
+    assert(dev==map && created && attached && n==1 && timeout==20 && *reg + len <= 0x32);
     calls++;
     if(bus_timeout) return ESP_ERR_TIMEOUT;
-    if(!exists || *reg==fail_reg) return ESP_ERR_NOT_FOUND;
+    if(!exists) return ESP_ERR_NOT_FOUND;
+    if(*reg==fail_reg) return ESP_ERR_INVALID_STATE;
     memcpy(dst,map+*reg,len);
     return ESP_OK;
 }
 static int i2c_master_transmit(void *dev,const uint8_t *bytes,size_t n,int timeout) {
-    assert(dev==map && exists && timeout>0);
+    assert(dev==map && exists && timeout==20);
     assert(n==2 && bytes[0]==0x61 && bytes[1]==6);
+    assert(!writes || now-last_write>=5000000);
+    last_write=now;
     ++writes;
     return fail_write?ESP_ERR_NOT_FOUND:ESP_OK;
 }
 #include "sensor.c"
+
+static uint8_t out[32];
+
+// A failed read, setup transaction or idle slot must leave the caller's entire
+// sample untouched, including when the last register read was the one to fail.
+static void no_sample(bool attempted_read) {
+    uint8_t previous[32];
+    memcpy(previous,out,sizeof(out));
+    assert(!sensor_poll(out) && sensor_attempted()==attempted_read);
+    assert(!memcmp(previous,out,sizeof(out)));
+}
+
+static void ready(void) {
+    assert(!strcmp(sensor_status(),"ready") && !strcmp(sensor_mode(),"sent"));
+}
+
+static unsigned diagnostic(const char *key) {
+    char diag[218];
+    int before=calls, probed=probes;
+    sensor_diagnostics(diag,sizeof(diag));
+    assert(calls==before && probes==probed);
+    assert(strstr(diag,"stage=ready") && strstr(diag,"cached=1") && strstr(diag,"26:"));
+    const char *entry=strstr(diag,key);
+    unsigned value;
+    assert(entry && sscanf(entry+strlen(key),"%u",&value)==1);
+    return value;
+}
+
+// A single missed probe after switching modes should just defer the first
+// sample. It must not force another configuration write and its 5 s guard.
+static void check_settle(bool timeout) {
+    char diag[218];
+    int initial=resets, configured=writes, before=calls, probed=probes;
+    assert(now==last_write && !strcmp(sensor_mode(),"wait"));
+    now+=999999;
+    sensor_diagnostics(diag,sizeof(diag));
+    assert(strstr(diag,"stage=settle"));
+    no_sample(false);
+    assert(probes==probed && calls==before);
+    now++;
+    bus_timeout=timeout;
+    exists=timeout;
+    no_sample(true);
+    bus_timeout=0;
+    exists=1;
+    now+=39999;
+    no_sample(false);
+    assert(probes==probed+1 && calls==before);
+    now++;
+    assert(sensor_poll(out) && sensor_attempted());
+    ready();
+    assert(resets==initial && writes==configured && calls==before+5);
+}
+
+static void check_startup(void) {
+    fail_new=1;
+    assert(sensor_init()==ESP_ERR_TIMEOUT);
+    no_sample(false);
+    fail_new=0;
+    now+=1000000;
+    no_sample(true); // Initial address probe, IMU absent.
+    assert(probes==1 && !calls && !writes && !strcmp(sensor_status(),"missing"));
+    exists=1;
+    int16_t axes[9]={-45,99,2048,123,-831,2345,600,700,-2100};
+    float q[4]={.5f,-.5f,.5f,-.5f}, rpy[3]={1.57079633f,0,4.71238898f};
+    memcpy(map+4,axes,18); memcpy(map+22,q,16); memcpy(map+38,rpy,12);
+    // A responding address alone must not trigger a configuration write.
+    now+=39999;
+    no_sample(false);
+    now++;
+    no_sample(true); // All-zero version.
+    assert(!writes);
+    now+=40000;
+    memset(map+1,0xff,3);
+    no_sample(true);
+    assert(!writes);
+    now+=40000;
+    memcpy(map+1,"\x01\x00\x02",3);
+    memset(map+22,0,16);
+    no_sample(true);
+    assert(!writes);
+    now+=40000;
+    memcpy(map+22,q,16);
+    fail_reg=1;
+    no_sample(true);
+    assert(!writes && !resets);
+    fail_reg=0;
+    now+=40000;
+    no_sample(false); // No preflight sample is published.
+    assert(writes==1 && !resets);
+    check_settle(false);
+    assert(!memcmp(axes,out,18));
+    int16_t expected[]={8192,-8192,8192,-8192,9000,0,-9000};
+    assert(!memcmp(expected,out+18,14));
+
+    // Force recovery inside the previous write guard. A failed write must
+    // itself restart that guard, independently of fast setup retries.
+    int sda_high, scl_high;
+    assert(sensor_recover(&sda_high,&scl_high)==0);
+    assert(sda_high==16 && scl_high==0 && !strcmp(sensor_mode(),"wait"));
+    no_sample(false);
+    now=last_write+4999999;
+    no_sample(false);
+    assert(writes==1);
+    fail_write=1;
+    now++;
+    no_sample(true);
+    assert(writes==2 && !strcmp(sensor_mode(),"failed"));
+    fail_write=0;
+    for(int i=1;i<500;i++) {
+        now+=10000;
+        no_sample(false);
+        assert(writes==2);
+    }
+    now+=10000;
+    no_sample(false);
+    assert(writes==3);
+    check_settle(true);
+    puts("PASS   identity, preflight, 40 ms retries, 1 s settle, failed write guard, manual recovery, attitude and raw axes");
+}
+
+static void check_jitter(void) {
+    int initial=resets, configured=writes;
+    unsigned io=diagnostic(" io="), bad=diagnostic(" bad="), losses=0;
+    // The first error after a long pause starts its own grace period.
+    now+=6000000;
+    for(int period=10000;period<=20000;period+=10000) {
+        // Good samples between bursts must reset BOTH failure windows.
+        for(int burst=0;burst<8;burst++) {
+            for(int elapsed=0;elapsed<300000;elapsed+=period,now+=period) {
+                bus_timeout=(burst%2);
+                fail_reg=REG_EULER;
+                map[4]++;
+                no_sample(true);
+                ready();
+                losses++;
+            }
+            bus_timeout=fail_reg=0;
+            assert(sensor_poll(out) && out[0]==map[4]);
+            now+=period;
+        }
+    }
+    // Isolated failure and one invalid quaternion, then valid data again.
+    bus_timeout=1;
+    no_sample(true);
+    ready();
+    bus_timeout=0;
+    now+=10000;
+    assert(sensor_poll(out));
+    float q[4];
+    memcpy(q,map+22,sizeof(q));
+    memset(map+22,0,sizeof(q));
+    now+=10000;
+    no_sample(true);
+    ready();
+    memcpy(map+22,q,sizeof(q));
+    now+=10000;
+    assert(sensor_poll(out));
+    assert(diagnostic(" io=")==io+losses+1 && diagnostic(" bad=")==bad+1);
+    assert(resets==initial && writes==configured);
+    puts("PASS   50/100 Hz burst losses below 300 ms, counters, no stale sample or reconfiguration");
+}
+
+static void check_pause(void) {
+    int initial=resets, configured=writes;
+    unsigned io=diagnostic(" io=");
+    bus_timeout=1;
+    for(int i=0;i<8;i++) {
+        now+=20000;
+        no_sample(true);
+    }
+    // An OTA pause must not turn two short bursts into a sustained loss.
+    sensor_clear_streaks();
+    now+=10000000;
+    for(int i=0;i<8;i++) {
+        now+=20000;
+        no_sample(true);
+        ready();
+    }
+    bus_timeout=0;
+    now+=20000;
+    assert(sensor_poll(out));
+    assert(resets==initial && writes==configured && diagnostic(" io=")==io+16);
+    puts("PASS   pause clears failure streaks but preserves cumulative I/O diagnostics");
+}
+
+static void check_stalled_data(bool mixed) {
+    now+=6000000;
+    int initial=resets, configured=writes;
+    unsigned before=diagnostic(" auto=");
+    float invalid=NAN, valid=0;
+    memcpy(map+38,&invalid,4);
+    // Elapsed time alone does not suffice if only seven attempts were made.
+    now+=10000;
+    for(int i=0;i<7;i++,now+=350000) {
+        no_sample(true);
+        ready();
+    }
+    memcpy(map+38,&valid,4);
+    assert(sensor_poll(out));
+    // Bad attitudes, even when interleaved with transport errors, must
+    // never masquerade as continuous bus loss or stall indefinitely.
+    memcpy(map+38,&invalid,4);
+    now+=20000;
+    for(int i=0;i<100;i++,now+=20000) {
+        fail_reg=(mixed && i%2)?REG_GYRO:0;
+        no_sample(true);
+        ready();
+    }
+    fail_reg=0;
+    no_sample(true); // Exactly 2 s without a good sample.
+    assert(!strcmp(sensor_status(),"error") && resets==initial);
+    now+=20000;
+    no_sample(true); // Still invalid during preflight, no write allowed.
+    assert(resets==initial+1 && writes==configured);
+    memcpy(map+38,&valid,4);
+    now+=40000;
+    no_sample(false);
+    assert(writes==configured+1);
+    now+=1000000;
+    assert(sensor_poll(out));
+    ready();
+    assert(diagnostic(" auto=")==before+1);
+    printf("PASS   2 s watchdog for %s, sparse failures do not trigger recovery\n",
+           mixed?"mixed I/O and attitude failures":"invalid attitudes");
+}
 
 static void check_recovery(void) {
     motion_clock_t clock={.seq=123};
@@ -95,177 +325,114 @@ static void check_recovery(void) {
     motion_subscribe(&ring,0,MOTION_V2);
     motion_subscribe(&ring,1,MOTION_V1);
     now+=6000000;
-    int initial=resets, configured=writes;
-    // Bad payloads, then two isolated I/O losses. No reconfiguration.
-    // Disconnect for 10 seconds and plug back in, without issuing a command.
-    for(int i=0;i<570;i++,now+=20000){
-        motion_sample_t f={.us=now},out;
-        float euler=(i>=2&&i<=10)?NAN:0;
-        memcpy(map+38,&euler,4);
-        fail_reg=(i==1||i==11||i==12)?REG_GYRO:0;
-        exists=i<15||i>=515;
+    int initial=resets, configured=writes, first_probe=0;
+    // Disconnect for 10 s at 50 Hz and plug back in, without any command.
+    // Allow up to 1 s to detect the return plus 1 s to settle.
+    for(int us=-20000;us<=12020000;us+=20000,now+=20000){
+        motion_sample_t f={.us=now},delivered;
+        exists=us<0 || us>=10000000;
+        map[4]++;
         bool ok=sensor_poll(f.axes);
         motion_observe(&clock,&f,ok,sensor_attempted(),0,1000);
-        assert(f.seq==(uint32_t)(123+i));
-        assert(ok==(i==0||i==13||i==14||i>=568));
-        if(ok)motion_enqueue(&ring,&f);
-        assert(resets==initial+(i>=18));
-        assert(writes==configured+(i>=518));
+        assert(f.seq==(uint32_t)(124+us/20000));
+        if(us>=0 && us<300000)ready();
+        if(us==300000)assert(!strcmp(sensor_status(),"error"));
+        assert(resets==initial+(us>=320000));
+        if(us==1000000)first_probe=probes;
+        if(us==9000000)assert(probes-first_probe==8);
+        if(us<10000000)assert(writes==configured);
+        if(us>=11000000)assert(writes==configured+1);
+        if(us<0 || us>=12000000)assert(ok);
+        if(ok) {
+            assert(us<0 || (us>=11000000 && now-last_write>=1000000));
+            assert(f.axes[0]==map[4]);
+            motion_enqueue(&ring,&f);
+        }
         for(int link=0;link<2;link++){
-            int version=motion_dequeue(&ring,link,&out);
+            int version=motion_dequeue(&ring,link,&delivered);
             assert(version==(ok?(link?MOTION_V1:MOTION_V2):0));
-            if(ok)assert(out.seq==f.seq && out.us==f.us);
+            if(ok)assert(delivered.seq==f.seq && delivered.us==f.us);
         }
     }
-    assert(clock.stats.ok==5 && !strcmp(sensor_status(),"ready"));
+    ready();
+    assert(clock.stats.ok>=3 && clock.stats.fail && clock.stats.idle);
+    puts("PASS   10 s unplug, 1 Hz probe backoff, persistent USB/BLE subscriptions and sequence gaps");
+}
 
+static void check_retry(void) {
+    // The time threshold is reached on the seventh failure. Only the
+    // eighth should arm a rebuild. Defer teardown until the following poll.
+    now+=6000000;
+    int initial=resets, configured=writes;
+    bus_timeout=1;
+    for(int i=0;i<7;i++,now+=50000) {
+        no_sample(true);
+        ready();
+    }
+    no_sample(true);
+    assert(!strcmp(sensor_status(),"error") && !strcmp(sensor_mode(),"wait"));
+    assert(resets==initial);
+    bus_timeout=0;
+    now+=20000;
     // The first teardown or reattach can itself fail. Keep retrying once
     // per second, never touch a stale handle or emit a preflight sample.
-    now+=6000000;
-    uint8_t prev[32],buf[32];
-    assert(sensor_poll(buf));
-    memcpy(prev,buf,32);
-    bus_timeout=1;
-    for(int i=0;i<3;i++)assert(!sensor_poll(buf));
-    bus_timeout=0;
     int *faults[]={&fail_remove,&fail_delete,&fail_gpio,&fail_new,&fail_add};
     for(unsigned i=0;i<sizeof(faults)/sizeof(*faults);i++){
         *faults[i]=1;
-        assert(!sensor_poll(buf)&&sensor_attempted());
-        assert(!strcmp(sensor_status(),"error")&&!memcmp(prev,buf,32));
+        no_sample(true);
+        assert(!strcmp(sensor_status(),"error"));
         *faults[i]=0;
         now+=999999;
-        assert(!sensor_poll(buf)&&!sensor_attempted());
+        no_sample(false);
         now++;
     }
-    assert(!sensor_poll(buf)&&!sensor_attempted()&&writes==configured+2);
+    no_sample(false);
+    assert(writes==configured+1);
     now+=1000000;
-    assert(sensor_poll(buf)&&!strcmp(sensor_status(),"ready"));
-    puts("PASS   automatic I2C rebuild, persistent USB/BLE subscriptions, dropped slots, retry after failed teardown/attach");
+    assert(sensor_poll(out));
+    ready();
+    puts("PASS   eight-attempt threshold and retry after failed teardown/attach");
+}
+
+static void check_setup_timeout(void) {
+    int configured=writes;
+    now+=6000000;
+    assert(sensor_recover(NULL,NULL)==ESP_OK);
+    int initial=resets;
+    // ACK but persistently unreadable version, followed by a stuck bus
+    // after a valid configuration. Both must back off and eventually retry.
+    for(int phase=0;phase<2;phase++) {
+        fail_reg=phase?0:REG_VERSION;
+        bus_timeout=phase;
+        for(int i=0;i<9;i++) {
+            if(i)now+=40000;
+            no_sample(true);
+            assert(resets==initial+phase && writes==configured+phase);
+        }
+        fail_reg=bus_timeout=0;
+        now+=999999;
+        no_sample(false);
+        now++;
+        no_sample(false);
+        assert(resets==initial+phase+1 && writes==configured+1);
+        now+=1000000;
+    }
+    now=last_write+5000000;
+    no_sample(false);
+    assert(writes==configured+2);
+    now+=1000000;
+    assert(sensor_poll(out));
+    ready();
+    puts("PASS   persistent preflight and post-settle probe timeout backoff");
 }
 
 int main(void) {
-    uint8_t out[32]={0},prev[32]={0};
-    char diag[175];
-    fail_new=1;
-    assert(sensor_init()==ESP_ERR_TIMEOUT);
-    assert(!sensor_poll(out)&&!sensor_attempted());
-    fail_new=0;
-    now+=1000000;
-    for(int i=0;i<50;i++,now+=20000) {
-        assert(!sensor_poll(out));
-        assert(sensor_attempted()==(i==0));
-    }
-    assert(probes==1 && !calls && !writes && !strcmp(sensor_status(),"missing"));
-    assert(!strcmp(sensor_mode(),"wait"));
-    exists=1;
-    int16_t axes[9]={-45,99,2048,123,-831,2345,600,700,-2100};
-    float q[4]={.5f,-.5f,.5f,-.5f}, rpy[3]={1.57079633f,0,4.71238898f};
-    memcpy(map+4,axes,18); memcpy(map+22,q,16); memcpy(map+38,rpy,12);
-    // A responding address alone must not trigger a configuration write.
-    assert(!sensor_poll(out) && sensor_attempted() && !writes);
-    assert(!strcmp(sensor_mode(),"failed") && !strcmp(sensor_status(),"error"));
-    now+=1000000;
-    memset(map+1,0xff,3);
-    assert(!sensor_poll(out) && !writes);
-    now+=1000000;
-    memcpy(map+1,"\x01\x00\x02",3);
-    memset(map+22,0,16);
-    assert(!sensor_poll(out) && !writes);
-    now+=1000000;
-    memcpy(map+22,q,16);
-    fail_reg=1;
-    assert(!sensor_poll(out) && !writes);
-    fail_reg=0;
-
-    // The preflight sample is never published. The main task never sleeps.
-    now+=1000000;
-    assert(!sensor_poll(out) && !sensor_attempted() && writes==1);
-    assert(!memcmp(prev,out,32) && now==6000000 && !strcmp(sensor_mode(),"wait"));
-    int before=calls, probed=probes;
-    now+=999999;
-    sensor_diagnostics(diag,sizeof(diag));
-    assert(strstr(diag,"stage=settle"));
-    assert(!sensor_poll(out) && !sensor_attempted());
-    assert(probes==probed && calls==before && writes==1);
-    ++now;
-    assert(sensor_poll(out) && sensor_attempted() && calls==before+5);
-    assert(!strcmp(sensor_status(),"ready") && !strcmp(sensor_mode(),"sent"));
-    assert(!memcmp(axes,out,18));
-    int16_t expected[]={8192,-8192,8192,-8192,9000,0,-9000};
-    assert(!memcmp(expected,out+18,14));
-    memcpy(prev,out,32);
-    map[4]=1;
-    exists=0;
-    for(int i=0;i<2;i++) {
-        assert(!sensor_poll(out) && sensor_attempted() && !strcmp(sensor_status(),"ready"));
-        now+=10000;
-    }
-    assert(!sensor_poll(out) && sensor_attempted() && !memcmp(prev,out,32));
-    assert(!strcmp(sensor_status(),"error") && !strcmp(sensor_mode(),"wait"));
-    now+=1000000;
-    assert(!sensor_poll(out) && !strcmp(sensor_status(),"missing") && writes==1);
-    exists=1;
-    now+=1000000;
-    assert(!sensor_poll(out) && !sensor_attempted() && writes==1);
-    now+=2000000;
-    fail_write=1;
-    assert(!sensor_poll(out) && sensor_attempted() && writes==2);
-    assert(!strcmp(sensor_mode(),"failed") && !memcmp(prev,out,32));
-    fail_write=0;
-    for(int i=0;i<499;i++) {
-        now+=10000;
-        assert(!sensor_poll(out) && !sensor_attempted() && writes==2);
-    }
-    now+=10000;
-    assert(!sensor_poll(out) && !sensor_attempted() && writes==3);
-    assert(!strcmp(sensor_mode(),"wait"));
-    now+=1000000;
-    assert(sensor_poll(out) && !strcmp(sensor_mode(),"sent"));
-    assert(out[0]==1 && !memcmp(out+12,axes+6,6));
-    // Corrupted floats after a valid write must not cause repeated writes.
-    now+=6000000;
-    memset(map+22,0,16);
-    assert(!sensor_poll(out) && sensor_attempted());
-    assert(!strcmp(sensor_status(),"ready"));
-    now+=10000;
-    memcpy(map+22,q,16);
-    assert(sensor_poll(out) && sensor_attempted());
-    now+=10000;
-    float invalid=NAN;
-    memcpy(map+38,&invalid,4);
-    assert(!sensor_poll(out) && sensor_attempted());
-    assert(!strcmp(sensor_status(),"ready"));
-    now+=10000;
-    memcpy(map+38,rpy,12);
-    assert(sensor_poll(out) && out[0]==1 && writes==3);
-    before=calls;
-    probed=probes;
-    sensor_diagnostics(diag,sizeof(diag));
-    assert(strstr(diag,"stage=ready") && strstr(diag,"cached=1") && strstr(diag,"26:"));
-    assert(calls==before && probes==probed);
-    int sda_high, scl_high;
-    assert(sensor_recover(&sda_high,&scl_high)==0);
-    assert(sda_high==16 && scl_high==0 && !strcmp(sensor_mode(),"wait"));
-    assert(!sensor_poll(out) && !sensor_attempted() && writes==4);
-    now+=1000000;
-    for(int i=0;i<600;i++,now+=10000) assert(sensor_poll(out) && sensor_attempted());
-    assert(writes==4 && !strcmp(sensor_mode(),"sent"));
-    bus_timeout=1;
-    assert(!sensor_poll(out) && !strcmp(sensor_status(),"ready"));
-    bus_timeout=0;
-    now+=10000;
-    assert(sensor_poll(out) && writes==4);
-    bus_timeout=1;
-    for(int i=0;i<2;i++) assert(!sensor_poll(out) && !strcmp(sensor_status(),"ready"));
-    assert(!sensor_poll(out) && sensor_attempted() && !strcmp(sensor_mode(),"wait"));
-    now+=1000000;
-    assert(!sensor_poll(out) && sensor_attempted() && !strcmp(sensor_status(),"error"));
-    bus_timeout=0;
-    now+=1000000;
-    assert(!sensor_poll(out) && !sensor_attempted() && writes==5);
-    now+=1000000;
-    assert(sensor_poll(out) && sensor_attempted() && !strcmp(sensor_mode(),"sent"));
+    check_startup();
+    check_jitter();
+    check_pause();
+    check_stalled_data(false);
+    check_stalled_data(true);
     check_recovery();
-    puts("PASS   I2C probe, identity, six-axis setup, settle, failed write, cooldown, reconnect, timeout, 9 raw axes, quaternion, Euler, NaN");
+    check_retry();
+    check_setup_timeout();
 }

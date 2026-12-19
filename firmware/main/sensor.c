@@ -14,7 +14,9 @@
 enum {
     IMU_ADDR = 0x23, REG_VERSION = 0x01, REG_ACCEL = 0x04, REG_GYRO = 0x0a,
     REG_MAG = 0x10, REG_QUAT = 0x16, REG_EULER = 0x26, REG_ALGORITHM = 0x61,
-    ALGORITHM_SIX_AXIS = 0x06, TIMEOUT_MS = 20, IO_FAILURE_LIMIT = 3,
+    ALGORITHM_SIX_AXIS = 0x06, TIMEOUT_MS = 20, SCL_WAIT_US = 5000,
+    MIN_FAILURES = 8, IO_GRACE_US = 300000, NO_SAMPLE_US = 2000000,
+    FAST_RETRY_US = 40000,
     RETRY_US = 1000000, SETTLE_US = 1000000, WRITE_GUARD_US = 5000000,
 };
 
@@ -25,7 +27,12 @@ static enum { MODE_WAIT, MODE_SETTLING, MODE_SENT, MODE_FAILED } mode = MODE_WAI
 static bool attempted;
 static bool rebuild_pending;
 static unsigned auto_rebuilds;
-static unsigned io_failures;
+static unsigned io_drops, bad_attitudes;
+typedef struct {
+    unsigned count;
+    int64_t first_us;
+} failure_streak_t;
+static failure_streak_t io_streak, sample_streak, probe_streak, preflight_streak;
 static int64_t retry_us;
 static int64_t next_write_us;
 static const char *stage = "init";
@@ -47,6 +54,21 @@ const char *sensor_mode(void)
 bool sensor_attempted(void)
 {
     return attempted;
+}
+
+void sensor_clear_streaks(void)
+{
+    io_streak.count = sample_streak.count = 0;
+    probe_streak.count = preflight_streak.count = 0;
+}
+
+// Count actual failed operations, never elapsed slots. Starting the timer at
+// the first failure keeps the threshold independent of the sampling rate.
+static bool sustained(failure_streak_t *streak, int64_t now, int64_t grace_us)
+{
+    if (!streak->count) streak->first_us = now;
+    if (streak->count < MIN_FAILURES) ++streak->count;
+    return streak->count >= MIN_FAILURES && now - streak->first_us >= grace_us;
 }
 
 static void retry_bus(esp_err_t err, int64_t delay_us)
@@ -76,13 +98,14 @@ static esp_err_t attach_bus(void)
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = IMU_ADDR,
         .scl_speed_hz = 100000,
+        .scl_wait_us = SCL_WAIT_US,
     };
     err = i2c_master_bus_add_device(bus, &dev, &imu);
     if (err != ESP_OK) return err; // Keep the bus handle for teardown on retry.
     state = MISSING;
     mode = MODE_WAIT;
     rebuild_pending = false;
-    io_failures = 0;
+    sensor_clear_streaks();
     retry_us = 0;
     return ESP_OK;
 }
@@ -150,8 +173,9 @@ static bool read_reg(uint8_t reg, void *dst, size_t len)
 
 void sensor_diagnostics(char *out, size_t capacity)
 {
-    int used = snprintf(out, capacity, "stage=%s reg=%02x err=%d auto=%u", stage,
-                        (unsigned)last_reg, (int)last_error, auto_rebuilds);
+    int used = snprintf(out, capacity, "stage=%s reg=%02x err=%d auto=%u io=%u bad=%u",
+                        stage, (unsigned)last_reg, (int)last_error, auto_rebuilds,
+                        io_drops, bad_attitudes);
     if (!imu || rebuild_pending || used < 0 || (size_t)used >= capacity || mode == MODE_SETTLING) return;
     if (state == READY) {
         used += snprintf(out+used, capacity-used, " cached=1");
@@ -259,6 +283,13 @@ bool sensor_poll(uint8_t out[32])
         esp_err_t err = last_error = i2c_master_probe(bus, IMU_ADDR, TIMEOUT_MS);
         if (err != ESP_OK) {
             attempted = true;
+            int64_t now = esp_timer_get_time();
+            // Keep a previously acknowledged fusion write across a shaky
+            // post-settle probe. Do not send it again on a single NACK.
+            if (!sustained(&probe_streak, now, IO_GRACE_US)) {
+                retry_us = now + FAST_RETRY_US;
+                return false;
+            }
             // An absent module can stay unplugged for hours. A plain NACK on
             // a fresh bus only needs another probe, not repeated allocations.
             if (err == ESP_ERR_NOT_FOUND && mode != MODE_SETTLING) {
@@ -270,6 +301,7 @@ bool sensor_poll(uint8_t out[32])
             }
             return false;
         }
+        probe_streak.count = 0;
         if (mode == MODE_WAIT || mode == MODE_FAILED) {
             if (esp_timer_get_time() < next_write_us) {
                 stage = "cooldown";
@@ -280,31 +312,39 @@ bool sensor_poll(uint8_t out[32])
                 attempted = true;
                 state = ERROR_STATE;
                 mode = MODE_FAILED;
-                rebuild_pending = last_error != ESP_OK;
-                retry_us = esp_timer_get_time() + RETRY_US;
-                if (!rebuild_pending && retry_us < next_write_us) retry_us = next_write_us;
+                int64_t now = esp_timer_get_time();
+                bool persistent = sustained(&preflight_streak, now, IO_GRACE_US);
+                rebuild_pending = persistent && last_error != ESP_OK;
+                retry_us = now + (persistent ? RETRY_US : FAST_RETRY_US);
+                // A failed write might have reached the module.
+                if (retry_us < next_write_us) retry_us = next_write_us;
+            } else {
+                preflight_streak.count = 0;
             }
             return false;
         }
         mode = MODE_SENT;
-        io_failures = 0;
     }
     attempted = true;
     uint8_t sample[32];
     if (!read_sample(sample)) {
-        // A bad attitude is a lost frame, not a disconnected bus. Only
-        // repeated transport failures warrant re-probing and reconfiguration.
-        if (last_error == ESP_OK) io_failures = 0;
-        else ++io_failures;
-        if (io_failures < IO_FAILURE_LIMIT) {
-            state = READY;
-            return false;
+        int64_t now = esp_timer_get_time();
+        // A module can keep acknowledging reads but never return a usable
+        // attitude. Give this case a separate, longer recovery threshold.
+        bool stalled = sustained(&sample_streak, now, NO_SAMPLE_US);
+        if (last_error == ESP_OK) {
+            ++bad_attitudes;
+            io_streak.count = 0;
+        } else {
+            ++io_drops;
+            if (sustained(&io_streak, now, IO_GRACE_US)) stalled = true;
         }
-        retry_bus(last_error, 0);
+        if (stalled) retry_bus(last_error, 0);
+        else state = READY;
         return false;
     }
     memcpy(out, sample, sizeof(sample));
-    io_failures = 0;
+    io_streak.count = sample_streak.count = 0;
     stage = "ready";
     state = READY;
     return true;

@@ -17,6 +17,9 @@ bool sensor_poll(uint8_t out[32]);
 // True for a delivered sample or a failed I/O / validation attempt during the
 // last poll. Startup, settling and retry delays do not count as lost samples.
 bool sensor_attempted(void);
+// Forget failure streaks before a deliberate pause. Keep diagnostics and
+// fusion write/settle deadlines intact. Caller holds the sampler bus lock.
+void sensor_clear_streaks(void);
 const char *sensor_status(void); // "missing", "ready" or "error"
 // "wait", "sent" or "failed". "sent" is not a readback of the fusion mode.
 const char *sensor_mode(void);

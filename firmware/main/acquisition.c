@@ -101,6 +101,7 @@ void acquisition_pause(bool value)
     xSemaphoreTake(bus_lock, portMAX_DELAY);
     paused = value;
     if (paused) {
+        sensor_clear_streaks();
         portENTER_CRITICAL(&ring_lock);
         ring.next[0] = ring.next[1] = ring.head;
         portEXIT_CRITICAL(&ring_lock);
