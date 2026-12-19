@@ -124,6 +124,10 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
         p.wait_for_function("document.querySelector('#countLabel').textContent.includes('上组')")
         p.wait_for_function("document.querySelector('#comparison').textContent.includes('离线复核 6 次')")
         assert f'上组实时 {count} 次' in p.inner_text('#comparison')
+        assert 'V2.4' in p.inner_text('#strokeSummary')
+        assert p.locator('#strokeSummary li').count()==count
+        assert 'cm' in p.inner_text('#strokeSummary')
+        assert p.locator('#strokeSummary a').get_attribute('href')=='/review/'+p.evaluate('records[0].id')
         assert p.evaluate('records[0].actualReps===null')
         with p.expect_popup() as popup:
             p.locator('.log a').first.click()
@@ -152,6 +156,7 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
         p.click('#record')
         assert p.inner_text('#liveCount')=='0'
         assert p.locator('#ticks li').count()==0
+        assert p.locator('#strokeSummary').is_hidden()
         # Even an estimator exception must not stop raw data capture.
         p.evaluate("() => {run.counter.push=()=>{throw Error('injected failure')}}")
         send([1303,1304])

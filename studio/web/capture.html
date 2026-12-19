@@ -44,6 +44,12 @@ select,input{width:100%;min-width:0}
 #liveCount{color:#245de4;margin-right:8px}
 #countLabel{color:#174ecb}
 #timer span{font-size:.6em;color:#7285a1}
+#strokeSummary{margin-top:18px;border-top:1px solid #dfe7f0;padding-top:14px}
+#strokeSummary p{font-size:14px;color:#526982;margin:6px 0}
+#strokeSummary ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(148px,100%),1fr));gap:10px;list-style:none;padding:0;margin:12px 0}
+#strokeSummary li{display:grid;gap:5px;font-size:14px;font-variant-numeric:tabular-nums}
+#strokeSummary i{display:block;flex:none;height:6px;background:#2962df}
+#strokeSummary .uncertain{color:#995008}
 #comparison{text-align:center;margin:0 0 16px;background:#eef4ff;color:#174ecb;padding:10px;border-radius:8px;line-height:1.6}
 .actions{justify-content:center}
 #record{font-size:19px;width:min(330px,100%);padding:15px}
@@ -83,7 +89,7 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 <div id="moves"></div>
 <div class="settings"><div><label for="wrist">佩戴位置</label><select id="wrist"><option value="">选择手腕</option><option>左腕</option><option>右腕</option></select></div>
 <div><label for="note">本组备注（选填）</label><input id="note" maxlength="150" placeholder="如 40 kg"></div></div>
-<footer>每次录制完整一组，组前、组后各静止约 2 秒。实时次数为估计值，保存后可在采集记录里点「查看计次与轨迹」进行离线复核。</footer>
+<footer>每次录制完整一组，组前、组后各静止约 2 秒。保存后自动复核计次和每次发力的幅度。请按实际完成次数确认，实时计次可能包含未完成的回程。</footer>
 </aside>
 <section>
 <div class="row"><h1 id="title"></h1><small id="phase">准备采集</small></div>
@@ -101,6 +107,7 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 </div>
 <div class="row timing"><b id="ticksTitle">实时计次时刻</b><small>从首帧起算，单位为秒</small></div>
 <ol id="ticks" aria-labelledby="ticksTitle"></ol>
+<div id="strokeSummary" hidden></div>
 </section>
 <section id="history"><div class="row"><h2>采集记录</h2><small>本机保存 · studio/recordings/wrist/</small></div><p id="totals" style="margin:12px 0;color:#245de4"></p><div id="logs"></div></section>
 </main>

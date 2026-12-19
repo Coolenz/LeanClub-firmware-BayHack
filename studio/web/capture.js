@@ -143,6 +143,8 @@ $('record').onclick=()=>{
     transport:link.type,version:link.info.version},lines:[],offset:0,ms:0,stats:new Motion.Integrity(),end:''};
   try{run.counter=new WristLive.Counter()}
   catch(err){console.warn('实时计次不可用，继续采集',err)}
+  $('strokeSummary').hidden=true;
+  $('strokeSummary').replaceChildren();
   $('comparison').hidden=true;
   $('comparison').replaceChildren();
   $('ticks').replaceChildren();
@@ -159,6 +161,38 @@ function stop(end){
   }else flush();
   update();
 }
+function showStrokes(data,id,live){
+  const panel=$('strokeSummary');
+  const {version,methods,strokes}=data;
+  const names={period:'周期漂移校正',adaptive:'自适应滤波',fixed:'固定滤波'};
+  const title=document.createElement('b'),note=document.createElement('p');
+  const list=document.createElement('ol'),review=document.createElement('a');
+  title.textContent=version+' · 上组主程幅度估计';
+  review.href='/review/'+encodeURIComponent(id);
+  review.target='_blank';review.rel='noopener';
+  review.textContent='查看上组轨迹';
+  const valid=strokes.filter(s=>Number.isFinite(s.spanCm));
+  const returned=valid.filter(s=>s.returned).length;
+  const scale=Math.max(1,...valid.map(s=>s.spanCm));
+  const source=live===strokes.length?'实时发力':'原始帧重放';
+  note.textContent=strokes.length
+    ? source+' '+strokes.length+' 次，回程达标 '+returned+' 次，无法分段 '+(strokes.length-valid.length)+' 次。'
+    : '未检测到发力，请核对原始记录。';
+  const legend=document.createElement('p');
+  legend.textContent=[...new Set(methods.map(m=>names[m]))].join(' / ');
+  if(valid.length)legend.textContent+=' · 幅度为起点到折返点的直线距离';
+  strokes.forEach(({spanCm,returned,detectedMs},i)=>{
+    const item=document.createElement('li'),bar=document.createElement('i'),label=document.createElement('small');
+    const measured=Number.isFinite(spanCm);
+    item.textContent='第 '+(i+1)+' 次　'+(measured?spanCm.toFixed(1)+' cm':'—');
+    bar.style.width=(measured?100*spanCm/scale:0)+'%';
+    label.textContent=(detectedMs/1000).toFixed(2)+' 秒 · '+(!measured?'无法分段':returned?'回程达标':'回程证据不足');
+    if(!returned)label.className='uncertain';
+    item.append(bar,label);list.append(item);
+  });
+  panel.replaceChildren(title,note,legend,list,review);
+  panel.hidden=false;
+}
 async function compareCount(id,live){
   // The result only updates this set's node. Starting another set detaches it.
   const result=document.createElement('b');
@@ -168,7 +202,7 @@ async function compareCount(id,live){
   try{
     const key=encodeURIComponent(id),signal=AbortSignal.timeout(30000);
     const res=await fetch('/offline/'+key,{signal});
-    let count;
+    let count,trajectory;
     if(res.status===404){
       // A running V2.1 service still spawns the current review worker.
       // Use only its numeric metadata, never execute the returned page.
@@ -178,10 +212,14 @@ async function compareCount(id,live){
       count=match?Number(match[1]):null;
     }else{
       if(!res.ok)throw Error('离线分析未完成');
-      count=(await res.json()).count;
+      ({count,trajectory}=await res.json());
     }
     if(!Number.isSafeInteger(count)||count<0)throw Error('无有效计数');
+    if(!result.isConnected)return;
     result.textContent='离线复核 '+count+' 次';
+    if(live!=null&&live!==count)result.textContent+=' · 计次有差异，请核对';
+    if(trajectory)showStrokes(trajectory,id,live);
+    else result.textContent+=' · 幅度请查看回放';
   }catch{
     result.textContent='离线复核失败，可在采集记录中重试';
   }
