@@ -23,6 +23,9 @@ static bool attached, created;
 static bool corrupt_adjacent;
 static size_t next_address;
 static int adjacent_reads;
+static int accel_reads;
+static const int16_t *confirm_axes;
+static bool fail_confirm;
 static uint8_t map[64];
 static int64_t esp_timer_get_time(void) { return now; }
 static int i2c_del_master_bus(void *bus) {
@@ -83,6 +86,12 @@ static int i2c_master_transmit_receive(void *dev,const uint8_t *reg,size_t n,voi
     if(bus_timeout) return ESP_ERR_TIMEOUT;
     if(!exists) return ESP_ERR_NOT_FOUND;
     if(*reg==fail_reg) return ESP_ERR_INVALID_STATE;
+    if(confirm_axes && *reg==0x04 && ++accel_reads==2) {
+        assert(len==6);
+        if(fail_confirm)return ESP_ERR_TIMEOUT;
+        memcpy(dst,confirm_axes,len);
+        return ESP_OK;
+    }
     memcpy(dst,map+*reg,len);
     if(corrupt_adjacent) {
         if(*reg==next_address) {
@@ -189,9 +198,18 @@ static void check_startup(void) {
     no_sample(true);
     assert(!writes && !resets);
     fail_reg=0;
+    // Preflight rejects a blank sample, then confirms a real axis-aligned one.
+    memset(map+REG_ACCEL,0,6);
+    int before=calls;
+    now+=40000;
+    no_sample(true);
+    assert(calls==before+6 && !writes && !resets);
+    memcpy(map+REG_ACCEL+4,axes+2,2);
+    before=calls;
     now+=40000;
     no_sample(false); // No preflight sample is published.
-    assert(writes==1 && !resets);
+    assert(calls==before+7 && writes==1 && !resets);
+    memcpy(map+REG_ACCEL,axes,6);
     check_settle(false);
     assert(!memcmp(axes,out,18));
     int16_t expected[]={8192,-8192,8192,-8192,9000,0,-9000};
@@ -261,6 +279,60 @@ static void check_read_order(void) {
     now+=10000;
     assert(sensor_poll(out));
     puts("PASS   five reads per frame, all GX low bytes and raw DIAG attitude across 257 frames");
+}
+
+static void check_accel(void) {
+    const struct {
+        int16_t first[3], confirm[3];
+        int reads;
+        enum {KEEP, DROP, IO_FAIL} result;
+    } cases[]={
+        {{1,-2,3},      {0},             1, KEEP},
+        {{0,1,2},       {0},             1, KEEP},
+        {{1,0,2},       {0},             1, KEEP},
+        {{1,-1,0},      {0},             1, KEEP},
+        {{0,0,0},       {0},             1, DROP},
+        {{0,0,2048},    {0,0,2048},      2, KEEP},
+        {{2048,0,0},    {2048,0,0},      2, KEEP},
+        {{0,256,100},   {-128,384,-28},  2, KEEP},
+        {{100,1,0},     {0},             2, DROP}, // Blank despite deltas <=128.
+        {{0,256,100},   {129,256,100},   2, DROP},
+        {{100,1,0},     {100,-128,0},    2, DROP},
+        {{0,0,2048},    {0,0,1919},      2, DROP},
+        {{2048,0,0},    {0},             2, IO_FAIL},
+    };
+    int initial=resets, configured=writes;
+    unsigned io=diagnostic(" io="), acc=diagnostic(" acc="), bad=diagnostic(" bad=");
+    uint8_t saved[6];
+    memcpy(saved,map+REG_ACCEL,6);
+    for(size_t i=0;i<sizeof(cases)/sizeof(*cases);i++) {
+        int before=calls;
+        memcpy(map+REG_ACCEL,cases[i].first,6);
+        accel_reads=0;
+        confirm_axes=cases[i].confirm;
+        fail_confirm=cases[i].result==IO_FAIL;
+        now+=10000;
+        if(cases[i].result==KEEP) {
+            assert(sensor_poll(out) && !memcmp(out,cases[i].first,6));
+        } else {
+            no_sample(true);
+            if(fail_confirm)io++;
+            else acc++;
+        }
+        ready();
+        char diag[218];
+        sensor_diagnostics(diag,sizeof(diag));
+        assert(accel_reads==cases[i].reads && calls==before+4+accel_reads);
+        check_cached_block(diag,REG_ACCEL,6);
+        confirm_axes=NULL;
+        fail_confirm=false;
+        memcpy(map+REG_ACCEL,saved,6);
+        now+=10000;
+        assert(sensor_poll(out) && !memcmp(out,saved,6));
+        assert(diagnostic(" acc=")==acc && diagnostic(" io=")==io && diagnostic(" bad=")==bad);
+        assert(resets==initial && writes==configured);
+    }
+    puts("PASS   acceleration confirmation, first-read cache, 128-count boundary and isolated drops");
 }
 
 static void check_jitter(void) {
@@ -482,6 +554,7 @@ static void check_setup_timeout(void) {
 int main(void) {
     check_startup();
     check_read_order();
+    check_accel();
     check_jitter();
     check_pause();
     check_stalled_data(false);

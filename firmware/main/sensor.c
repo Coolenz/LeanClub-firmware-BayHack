@@ -27,7 +27,7 @@ static enum { MODE_WAIT, MODE_SETTLING, MODE_SENT, MODE_FAILED } mode = MODE_WAI
 static bool attempted;
 static bool rebuild_pending;
 static unsigned auto_rebuilds;
-static unsigned io_drops, bad_attitudes;
+static unsigned io_drops, bad_attitudes, bad_accel;
 typedef struct {
     unsigned count;
     int64_t first_us;
@@ -173,9 +173,9 @@ static bool read_reg(uint8_t reg, void *dst, size_t len)
 
 void sensor_diagnostics(char *out, size_t capacity)
 {
-    int used = snprintf(out, capacity, "stage=%s reg=%02x err=%d auto=%u io=%u bad=%u",
+    int used = snprintf(out, capacity, "stage=%s reg=%02x err=%d auto=%u io=%u bad=%u acc=%u",
                         stage, (unsigned)last_reg, (int)last_error, auto_rebuilds,
-                        io_drops, bad_attitudes);
+                        io_drops, bad_attitudes, bad_accel);
     if (!imu || rebuild_pending || used < 0 || (size_t)used >= capacity || mode == MODE_SETTLING) return;
     if (state == READY) {
         used += snprintf(out+used, capacity-used, " cached=1");
@@ -200,6 +200,31 @@ void sensor_diagnostics(char *out, size_t capacity)
             used += snprintf(out+used, capacity-used, "%02x", (unsigned)data[j]);
         }
     }
+}
+
+// A successful transfer can still contain a zero-filled prefix or suffix.
+// Check only these rare blocks. Keep the original sample and DIAG cache
+// together; never patch one axis with a value from a later measurement.
+static bool valid_accel(const uint8_t raw[6])
+{
+    bool empty_head = !(raw[0] | raw[1] | raw[2]);
+    bool empty_tail = !(raw[3] | raw[4] | raw[5]);
+    if (!empty_head && !empty_tail) return true;
+    stage = "accel";
+    last_reg = REG_ACCEL;
+    if (empty_head && empty_tail) return false;
+
+    int16_t first[3], check[3];
+    memcpy(first, raw, sizeof(first));
+    const uint8_t reg = REG_ACCEL;
+    last_error = i2c_master_transmit_receive(imu, &reg, 1, (uint8_t *)check, sizeof(check), TIMEOUT_MS);
+    if (last_error != ESP_OK || !(check[0] | check[1] | check[2])) return false;
+    // Allow small changes between back-to-back reads, up to ~1/16 g per axis.
+    for (int i = 0; i < 3; ++i) {
+        int delta = (int)check[i] - first[i];
+        if (delta < -128 || delta > 128) return false;
+    }
+    return true;
 }
 
 static bool read_sample(uint8_t sample[32])
@@ -233,6 +258,7 @@ static bool read_sample(uint8_t sample[32])
         if (deg < -180) deg += 360;
         attitude[4 + i] = (int16_t)lroundf(deg * 100);
     }
+    if (!valid_accel(sample)) return false;
     memcpy(sample + 18, attitude, sizeof(attitude));
     return true;
 }
@@ -333,10 +359,11 @@ bool sensor_poll(uint8_t out[32])
     if (!read_sample(sample)) {
         int64_t now = esp_timer_get_time();
         // A module can keep acknowledging reads but never return a usable
-        // attitude. Give this case a separate, longer recovery threshold.
+        // sample. Give this case a separate, longer recovery threshold.
         bool stalled = sustained(&sample_streak, now, NO_SAMPLE_US);
         if (last_error == ESP_OK) {
-            ++bad_attitudes;
+            if (last_reg == REG_ACCEL) ++bad_accel;
+            else ++bad_attitudes;
             io_streak.count = 0;
         } else {
             ++io_drops;
