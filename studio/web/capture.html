@@ -6,6 +6,7 @@
 <link rel="icon" href="mark.svg">
 <style>
 *{box-sizing:border-box}
+main[hidden]{display:none}
 body{margin:0;background:#f1f5fa;color:#142946;font:15px "Microsoft YaHei UI",sans-serif}
 header{background:white;border-bottom:1px solid #dde5ef}
 nav,main{width:min(1100px,94%);margin:auto}
@@ -84,6 +85,7 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 .log form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.log input{width:88px}.log form button{color:#245de4}
 </style>
 <header><nav><img src="mark.svg" width="36" alt=""><strong>MotionLab</strong><span>手腕 IMU 采集</span>
+<button id="analysisTab" aria-expanded="false">动作分析</button>
 <span id="status">手表未连接</span><button id="ble">连接蓝牙</button><button id="usb">连接 USB</button><button hidden id="disconnect">断开连接</button></nav></header>
 <main>
 <aside>
@@ -114,5 +116,22 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 </section>
 <section id="history"><div class="row"><h2>采集记录</h2><small>本机保存 · studio/recordings/wrist/</small></div><p id="totals" style="margin:12px 0;color:#245de4"></p><div id="logs"></div></section>
 </main>
+<iframe title="动作分析" id="analysisFrame" hidden style="width:100%;height:calc(100dvh - 82px);border:0"></iframe>
+<script>
+(()=>{
+ const tab=document.getElementById('analysisTab'),frame=document.getElementById('analysisFrame');
+ function show(open){
+   if(open && !frame.hasAttribute('src')) frame.src='motion_lab.html';
+   if(!open) frame.contentDocument?.querySelector('video')?.pause();
+   frame.hidden=!open;
+   document.querySelector('main').hidden=open;
+   tab.textContent=open?'返回采集':'动作分析';
+   tab.setAttribute('aria-expanded',String(open));
+ }
+ tab.onclick=()=>{location.hash=frame.hidden?'analysis':''};
+ window.addEventListener('hashchange',()=>show(location.hash==='#analysis'));
+ if(location.hash==='#analysis') show(true);
+})();
+</script>
 <script src="motion.js"></script><script src="wrist_live.js"></script><script src="wire.js"></script><script src="wrist_moves.js"></script><script src="capture.js"></script>
 </html>

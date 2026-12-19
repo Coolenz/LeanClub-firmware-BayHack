@@ -1,5 +1,13 @@
 # 动作分段和相对位移实验
 
+## 统一动作分析
+
+离线批处理调用 `dispatch.solve(exercise, t, acc, gyr, R, lin)`，返回位移、事件和分段起点。动作名称由 `dispatch.MOVES` 维护，未适配动作会报错。视频对齐和投影评分仍由本机实验流程完成。
+
+在 studio 下运行 `python -B tools/motion_candidates/install.py <实验输出目录>`，导入本机已评估的 lab.js 和 scores.csv。此命令只安装已生成的结果，不会重新解算。lab.js 使用 const DATA= 加 JSON 对象，按记录 ID 索引，src 指向相对该目录的 MP4。每帧依次为分段编号、肩点、腕相对位置、起点、候选 XYZ、T0 XYZ、视觉位移、两套投影、世界系线加速度和 IMU 时间。不可用值为 null。只导入可信的本机数据。安装会替换 recordings/motion_lab 下的当前回放索引，原始视频保留在原位置。
+
+运行 start-wrist.cmd 并进入「动作分析」，或直接打开 web/motion_lab.html。切换原版只影响显示的轨迹，计数和分段共用同一套检测结果。采集中的实时解算保持独立。
+
 这组 NumPy 候选算法用于本机离线回放，不接入产品计数或固件。运行 `python -B test_motion.py` 做合成输入检查。
 
 每个模块接受整组连续的约 50 Hz 记录。调用 `p, events = solve(t, acc, gyr, R, lin)`。t 为递增秒数，acc 为机体系 g，gyr 为度每秒，R 为机体至世界的旋转矩阵，lin 为世界系去重力加速度（米每二次方秒，Z 向上）。请在调用前剔除损坏的帧并在长缺口分段。不要以磁力计航向或原始 GX 作为可靠观测。姿态四元数仍可能携带设备端误差。

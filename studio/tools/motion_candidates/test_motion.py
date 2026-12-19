@@ -2,9 +2,18 @@
 import unittest
 import numpy as np
 import curl, lateral, press, row, shoulder, yraise
+import dispatch
 
 
 class MotionTests(unittest.TestCase):
+    def test_selector(self):
+        expected = {"二头弯举": curl, "哑铃侧平举": lateral, "卧推": press,
+                    "俯身划船": row, "哑铃推肩": shoulder, "Y字侧平举": yraise}
+        for name, module in expected.items():
+            self.assertIs(dispatch.select(name), module)
+        with self.assertRaises(KeyError):
+            dispatch.select("未知")
+
     def test_replay(self):
         t = np.arange(1000) / 50
         zero = np.zeros((len(t), 3))

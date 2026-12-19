@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {Worker}=require('node:worker_threads');
 const Motion = require('../web/motion');
+const motionLab = require('./motion_lab');
 const exercises = Object.values(require('../web/wrist_moves')).flat();
 const assets = ['capture.html','wrist_moves.js','capture.js','mark.svg','motion.js','wrist_live.js','wire.js'];
 
@@ -97,7 +98,8 @@ function server(root = path.join(__dirname,'../recordings/wrist')) {
       req.headers['sec-fetch-site']==='cross-site') return res.writeHead(403).end();
     const name=req.url==='/'?'capture.html':req.url.slice(1);
     try{
-      if(req.method==='GET' && assets.includes(name)){
+        if(req.method==='GET' && motionLab(req,res,name,path.join(root,'../motion_lab'))) return;
+        if(req.method==='GET' && assets.includes(name)){
         res.setHeader('Content-Type',name.endsWith('.html')?'text/html;charset=utf-8':name.endsWith('.svg')?'image/svg+xml':'text/javascript;charset=utf-8');
         return res.end(fs.readFileSync(path.join(__dirname,'../web',name)));
       }
