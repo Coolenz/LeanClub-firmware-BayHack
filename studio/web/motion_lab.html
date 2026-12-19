@@ -1,11 +1,11 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MotionLab · 动作复核</title>
 <style>
 *{box-sizing:border-box}body{background:#0b1016;color:#e6eff6;margin:18px auto;padding:0 18px;max-width:1350px;font:14px/1.6 "Microsoft Yahei",sans-serif;font-variant-numeric:tabular-nums}header,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:14px}strong{font-size:20px}b,a{color:#66e4c0}small,footer{color:#9baec2}button,select{background:#1b2837;color:inherit;padding:8px 12px;border:1px solid #324458;border-radius:7px;cursor:pointer}button:hover,select:hover,.on{background:#244642;border-color:#65dbc3}main{display:grid;grid-template-columns:1.05fr 1fr;gap:12px}article,section{background:#121b26;border:1px solid #243140;border-radius:12px;padding:12px;min-width:0}canvas{width:100%;display:block}#film{height:clamp(365px,55vh,670px);background:black;border-radius:7px;margin:8px 0}#plot{height:clamp(365px,55vh,670px);touch-action:none;cursor:grab}#slider{flex:1;min-width:90px;accent-color:#65e4c0}#note{color:#ffbd79;margin:6px 0}em{color:#ffab66;font-style:normal}#stat{margin:9px 0}footer{margin:14px 0}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:6px 10px;border-bottom:1px solid #263448}tr:hover{background:#1a2d39;cursor:pointer}section{overflow:auto;margin-top:12px}video{display:none}@media(max-width:790px){main{grid-template-columns:1fr}table{white-space:nowrap}}
-#moves,#sets{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}#moves button{flex:auto;font-size:15px;padding:10px 9px}#sets button{padding:4px 12px}#sets{align-items:center}#method{margin-left:auto;color:#9bbad3}#line{font-weight:bold}#note:not(:empty){padding:8px 12px;background:#33271c;border-radius:6px}#stat{color:#bed2e4}#film,#plot{height:clamp(320px,48vh,640px)}.active{background:#203747}header{margin-bottom:8px}#pick{max-width:50vw}#phase{margin-left:auto}footer{font-size:13px}</style><header><strong><b>MotionLab</b>　动作分析 <small id="total"></small></strong><div class="bar"><select aria-label="全部记录" id="pick"></select><button id="newer" class="on">自动匹配</button><button id="old">原版 T0</button></div></header>
-<nav id="moves"></nav><div id="sets"></div><div id="note"></div><main><article><div class="bar"><b>● 视觉</b><em>● IMU 投影</em><span id="phase"></span></div><video id="vid" muted playsinline></video><canvas id="film"></canvas><div class="bar"><button id="play">播放</button><button id="prev">‹</button><input id="slider" type="range" min="0" step=".001" value="0"><button id="next">›</button><span id="time"></span><select id="rate"><option>1</option><option>0.5</option><option>0.25</option></select>×</div></article>
+#moves,#sets{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}#moves button{flex:auto;font-size:15px;padding:10px 9px}#sets button{padding:4px 12px}#sets{align-items:center}#method{margin-left:auto;color:#9bbad3}#line{font-weight:bold}#note:not(:empty){padding:8px 12px;background:#33271c;border-radius:6px}#stat{color:#bed2e4}#film,#plot{height:clamp(320px,48vh,640px)}.active{background:#203747}header{margin-bottom:8px}#pick{max-width:50vw}#phase{margin-left:auto}footer{font-size:13px}</style><header><strong><b>MotionLab</b>　动作分析 · 离线实验 <small id="total"></small></strong><div class="bar"><select aria-label="全部记录" id="pick"></select><button id="newer" class="on">分动作解算</button><button id="old">原版 T0</button></div></header>
+<nav id="moves"></nav><div id="sets"></div><div id="note"></div><main><article><div class="bar"><b>● 视觉 <span id="anchor"></span></b><em>● IMU 投影</em><span id="phase"></span></div><video id="vid" muted playsinline></video><canvas id="film"></canvas><div class="bar"><button id="play">播放</button><button id="prev">‹</button><input id="slider" type="range" min="0" step=".001" value="0"><button id="next">›</button><span id="time"></span><select id="rate"><option>1</option><option>0.5</option><option>0.25</option></select>×</div></article>
 <article><div id="line"></div><canvas id="plot"></canvas><small>拖动旋转 3D　·　每次起点归零　·　保留回程偏差</small></article></main>
-<div id="stat"></div>
-<footer>视觉采用肩部相对腕点。每次用首个可用腕点对齐起点，前两次符合覆盖要求的动作分别标定两套算法的正交投影和统一比例，后续有效动作评分。视觉只参与同步、标定和比较，不写入 IMU 三维坐标。投影误差包含跟踪、透视、同步与躯干移动的影响，不能换算成三维精度。计数与分段固定为候选方案，切换只改变位移。<br>下表可点击换组。O2 为旧离线计数，T0 为旧轨迹。弯举已用三组回放修订，标星条目需复核。 <a href="../recordings/motion_lab/scores.csv">下载结果</a></footer>
+<div class="bar"><div id="stat"></div><b id="gap"></b><span id="residual"></span></div>
+<footer>引体向上跟踪大臂绑环，器械卧推跟踪画面左侧握把端，两者均补偿相机运动。其余动作使用肩部相对腕点。每次用首个可用锚点对齐起点，前两次符合覆盖要求的动作分别标定两套算法的正交投影和统一比例，后续有效动作评分。视觉只参与同步、标定和比较，不写入 IMU 三维坐标。投影误差包含跟踪、透视、同步与躯干移动的影响，不能换算成三维精度。计数与分段固定为候选方案，切换只改变位移。<br>下表可点击换组。O2 为旧离线计数，T0 为旧轨迹。弯举已用三组回放修订，标星条目需复核。 <a href="../recordings/motion_lab/scores.csv">下载结果</a></footer>
 <section><table><thead><tr><th>组别</th><th>动作</th><th>同步</th><th>O2 / 新 / 标注</th><th>T0 中位 / P90</th><th>候选中位 / P90</th><th>评分帧数</th></tr></thead><tbody id="list"></tbody></table></section>
 <script src="../recordings/motion_lab/lab.js"></script><script>
 const $=id=>document.getElementById(id),v=$('vid'),F=$('film'),G=$('plot'),sel=$('pick'),green='#61e4bb',orange='#ffab66',gray='#9fb3c9'
@@ -24,7 +24,7 @@ function tabs(){
  $('moves').replaceChildren();$('sets').replaceChildren()
  for(const m of moves){
   const arr=records.filter(a=>a.exercise==m)
-  tab('moves',m+'  '+arr.length,()=>choose((arr.find(a=>!a.warning)||arr[0]).id),m===d.exercise)
+  tab('moves',m+'  '+arr.length,()=>choose((arr.find(a=>a.featured)||arr.find(a=>!a.warning)||arr[0]).id),m===d.exercise)
   if(m===d.exercise)for(const a of arr)tab('sets','第 '+a.group+' 组'+(a.warning?' *':''),()=>choose(a.id),a===d)
  }
  let span=document.createElement('span');span.id='method';span.textContent=tuned?d.method:'T0 · 原版轨迹';$('sets').append(span)
@@ -36,12 +36,17 @@ for(let a of records){
  for(let x of [a.id+(a.warning?' *':''),a.exercise+' · '+a.group,a.sync,a.O2+' / '+a.detected+' / '+a.label,...['T0','new'].map(k=>a[k+'_px']==null?'—':a[k+'_px']+' / '+a[k+'_p90']+' px'),a.frames])tr.insertCell().textContent=x
 }
 function choose(id){
- v.pause();sel.value=id;d=DATA[id];D=d.framesData;tabs();idx=0;ctx(F);ctx(G)
+ v.pause();sel.value=id
+ if(d?.exercise!==DATA[id].exercise)tuned=DATA[id].solver!=='pullup'
+ $('newer').classList.toggle('on',tuned);$('old').classList.toggle('on',!tuned)
+ d=DATA[id];D=d.framesData;tabs();idx=0;ctx(F);ctx(G)
  $('phase').textContent='正在加载'
  v.src=location.protocol==='file:'?d.src:'/motion-video/'+d.id
  v.onerror=()=>{$('phase').textContent='视频无法加载，请检查本机文件'}
  $('line').textContent=d.exercise+' · 第 '+d.group+' 组　检出 '+d.detected+' / 标注 '+d.label+'　同步 '+d.sync
- $('note').textContent=d.warning
+ $('anchor').textContent=d.anchor||'肩腕'
+ $('gap').textContent='';$('residual').textContent=''
+ $('note').textContent=d.warning+(d.solver==='pullup'?' 本组默认显示 T0，可切换分动作解算。':'')
  $('stat').textContent=d.frames?'后段投影误差中位数　T0 '+d.T0_px+' px　→　候选 '+d.new_px+' px　　 P90　'+d.T0_p90+' → '+d.new_p90+' px　 ·　'+d.frames+' 帧':'此组不做投影评分'
  v.onloadedmetadata=()=>{v.playbackRate=+$('rate').value;$('slider').max=v.duration;let rr=d.good[2]||1;let n=D.map((r,i)=>r[0]==rr?i:-1).filter(i=>i>=0);v.currentTime=(n[Math.floor(n.length*.74)]||1)/30}
 }
@@ -57,11 +62,27 @@ function draw(t=v.currentTime){
  idx=Math.min(D.length-1,Math.round(t*30));let r=D[idx],k=r[0],j=idx,l=idx
  while(k&&j>0&&D[j-1][0]==k)j--;while(k&&l<D.length-1&&D[l+1][0]==k)l++
  let seg=D.slice(j,idx+1),all=D.slice(j,l+1),o=tuned?7:10,p=tuned?15:17
+ const residual=tuned&&k?d.returns?.[k-1]:null
+ $('residual').textContent=residual==null?'':'估计起终点距离 '+residual.toFixed(1)+' cm'
  $('time').textContent=t.toFixed(2)+' s';$('slider').value=t
  $('phase').textContent=k?'第 '+k+' 次 · '+(d.cal.includes(k)?'标定':d.cal.length&&d.good.includes(k)?'评分':'仅展示'):r[19]==null?'无同步 IMU':'未分段'
  let g=ctx(F),w=F.clientWidth,h=F.clientHeight,s=Math.min(w/v.videoWidth,h/v.videoHeight),x=(w-s*v.videoWidth)/2,y=(h-s*v.videoHeight)/2
  g.drawImage(v,x,y,w-2*x,h-2*y);g.save();g.beginPath();g.rect(x,y,w-2*x,h-2*y);g.clip()
- for(let a of [3,p])path(g,seg.map(b=>b[a]==null||b[1]==null?null:[x+s*(b[1]+b[a]+(a==3?0:b[5])),y+s*(b[2]+b[a+1]+(a==3?0:b[6]))]),a==3?green:orange,2.4)
+ // Draw the trail in the current reference frame, so camera translation
+ // cannot stretch it. The IMU uses only the per-rep starting anchor.
+ for(let a of [3,p])path(g,seg.map(b=>{
+  if(b[a]==null||r[1]==null||r[2]==null)return null
+  let dx=a===3?0:b[5],dy=a===3?0:b[6]
+  return [x+s*(r[1]+b[a]+dx),y+s*(r[2]+b[a+1]+dy)]
+ }),a===3?green:orange,a===3?3.5:2)
+ if(r[p]!=null&&r[13]!=null){
+  const err=Math.hypot(r[p]-r[13],r[p+1]-r[14])
+  $('gap').textContent='当前帧偏差 '+err.toFixed(1)+' px'
+ }else $('gap').textContent=r[3]==null?'视觉锚点缺失':'当前帧无投影'
+ if(r[3]!=null&&r[1]!=null){
+  g.strokeStyle=green;g.lineWidth=1.8;g.beginPath()
+  g.arc(x+s*(r[1]+r[3]),y+s*(r[2]+r[4]),6,0,2*Math.PI);g.stroke()
+ }
  g.restore()
  g=ctx(G);w=G.clientWidth;h=G.clientHeight
  let H=h*.43,C=w*.5
@@ -75,11 +96,11 @@ function draw(t=v.currentTime){
  path(g,points.map(b=>b&&proj(b)),col,2.3)
  g.restore()
  }
- let size=.38*Math.min(C,H),rad=Math.max(.05,...all.map(b=>Math.hypot(...b.slice(o,o+3)))),px=Math.max(10,...all.flatMap(b=>[Math.hypot(b[13],b[14]),Math.hypot(b[p],b[p+1])]))
- panel(0,0,'IMU 3D · '+(tuned?'候选':'T0')+' / '+Math.round(rad*100)+' cm 峰距',seg.map(b=>b[o]==null?null:rot(b.slice(o,o+3))),size/rad,orange,true)
- panel(0,H,'视觉 · 肩腕相对位移',seg.map(b=>b[13]==null?null:b.slice(13,15)),size/px,green)
+ let size=.38*Math.min(C,H),rad=Math.max(.0001,...all.map(b=>Math.hypot(...b.slice(o,o+3)))),px=Math.max(10,...all.flatMap(b=>[Math.hypot(b[13],b[14]),Math.hypot(b[p],b[p+1])]))
+ panel(0,0,'IMU 3D · '+(tuned?'候选':'T0')+' / '+(k?Math.round(rad*100)+' cm 峰距':'—'),seg.map(b=>b[o]==null?null:rot(b.slice(o,o+3))),size/rad,orange,true)
+ panel(0,H,'视觉 · '+(d.anchor||'肩腕')+'位移',seg.map(b=>b[13]==null?null:b.slice(13,15)),size/px,green)
  panel(C,H,'IMU · 同比例投影',seg.map(b=>b[p]==null?null:b.slice(p,p+2)),size/px,orange)
- let top=H*2+23;txt(g,'世界系线加速度  m/s²',8,top)
+ let top=H*2+23;txt(g,'补偿前线加速度  m/s²',8,top)
  for(let [i,c] of ['#f5ad68','#64d9c0','#90aaff'].entries()){
  txt(g,'XYZ'[i],w-75+i*24,top,c)
  let a=Math.max(0,idx-75),b=Math.min(D.length,idx+76),P=D.slice(a,b)
@@ -87,7 +108,7 @@ function draw(t=v.currentTime){
  path(g,P.map((u,n)=>u[19+i]==null?null:[C+(n+a-idx)*w/150,top+(h-top)*(.5-.43*u[19+i]/range)]),c,1.4,false)
  }
  path(g,[[C,top+3],[C,h]],gray,1,false)
- txt(g,'IMU 相对位移 · cm',C+12,20)
+ txt(g,'IMU 相对估计 · cm',C+12,20)
  for(let i=0;i<3;i++){let b=r[o+i];txt(g,'XYZ'[i]+'     '+(b==null?'—':(b*100).toFixed(1)),C+12,20+(i+1)*H*.18,orange)}
  txt(g,'IMU 时间  '+(r[19]==null?'—':r[22].toFixed(2)+' s'),C+12,H-15)
 }
@@ -100,7 +121,7 @@ G.onpointerdown=e=>G.setPointerCapture(e.pointerId);G.onpointermove=e=>{if(G.has
 v.onseeked=()=>draw();window.onresize=()=>draw()
 function frame(_,m){draw(m.mediaTime);v.requestVideoFrameCallback(frame)}
 if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(frame);else v.ontimeupdate=()=>draw()
-choose((records.find(a=>!a.warning&&a.sync==='high')||records[0]).id)
+choose((records.find(a=>a.solver==='pullup')||records[0]).id)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)v.pause()})
 }
 </script></html>
