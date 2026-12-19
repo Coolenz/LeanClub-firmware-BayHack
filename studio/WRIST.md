@@ -141,7 +141,7 @@ python -B tools/wrist_evolution.py --out recordings/vision-evolution/<run> `
 python -B tools/wrist_report_server.py --run recordings/vision-evolution/<run>
 ~~~
 
-测试：`node --test tests/wrist_candidates.test.js tests/live_eval.test.js tests/wrist_study.test.js tests/wrist_live.test.js tests/wrist_cycles.test.js tests/wrist_change.test.js` 与 `python -B tests/test_wrist_vision.py`；原有用例全部保留并通过。
+测试：`node --test tests/wrist_candidates.test.js tests/live_eval.test.js tests/wrist_study.test.js tests/wrist_live.test.js tests/wrist_cycles.test.js tests/wrist_change.test.js`、`python -B tests/test_wrist_vision.py` 与 `python -B tests/wrist_report.py`（后者用合成视频与合成报告数据，经 `wrist_report_server.py` 在无头 Chrome 中回归总览、播放暂停、逐帧、动作跳转、轨迹交互与压力页）；原有用例全部保留并通过。
 
 回退：产品默认路径未改动；如需彻底移除实验入口，可删除上述新工具与新测试即可恢复 V2.2/V2.1/B 单一实现，不影响 `web/wrist_live.js`、`web/wrist_cycles.js` 与 `tools/trajectory_period.js`。
 

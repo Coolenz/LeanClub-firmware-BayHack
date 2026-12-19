@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MotionLab 腕部 IMU 对照报告</title>
 <style>
@@ -44,9 +45,14 @@ canvas{background:#0b0e12;border:1px solid var(--line);border-radius:6px;display
 const R = window.REPORT, POSE = window.POSE || {};
 const $ = s => document.querySelector(s);
 const el = (t, a, ...kids) => { const e = document.createElement(t); if (a) for (const [k, v] of Object.entries(a)) { if (k === 'class') e.className = v; else if (k === 'html') e.innerHTML = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v); } for (const k of kids) e.append(k instanceof Node ? k : document.createTextNode(k)); return e; };
-const fx = (x, n = 2) => (x == null || Number.isNaN(x)) ? '—' : Number(x).toFixed(n);
+const fx = (x, n = 2) => (x == null || x === '' || !Number.isFinite(Number(x))) ? '—' : Number(x).toFixed(n);
 const pct = x => x == null ? '—' : (100 * x).toFixed(1) + '%';
 const grpKey = g => `${g.exercise}|${g.setNo}`;
+const repMs = (g, r, key) => {
+  if (!g.traj || !g.traj.points || !r || !Number.isInteger(r[key])) return null;
+  const p = g.traj.points[r[key]];
+  return p ? p[0] : null;
+};
 const state = { group: null, live: 'R0', offline: 'O0', traj: 0, rep: 0, channel: 'amag', rotX: -0.35, rotZ: 0.6, topView: false, playing: false, speed: 1 };
 
 function showTab(name) {
@@ -151,9 +157,24 @@ function openGroup(key) {
   showTab('group'); renderGroup();
 }
 
-let videoEl, overlayCanvas, poseCanvas, waveCanvas, cumCanvas, trajCanvas, cursorEl, sliderEl;
+let videoEl, overlayCanvas, poseCanvas, waveCanvas, cumCanvas, trajCanvas, cursorEl, sliderEl, focusSelEl;
+function bindTrajDrag(canvas) {
+  canvas.style.touchAction = 'none';
+  canvas.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const start = { x: e.clientX, y: e.clientY, rx: state.rotX, rz: state.rotZ };
+    const move = ev => {
+      state.rotZ = start.rz + (ev.clientX - start.x) * 0.01;
+      if (!state.topView) state.rotX = Math.max(-1.4, Math.min(1.4, start.rx + (ev.clientY - start.y) * 0.01));
+      if (state.group) drawTraj(state.group);
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  });
+}
 function renderGroup() {
   const g = state.group;
+  state.playing = false;
   const box = $('#group'); box.innerHTML = '';
   const head = el('div', { class: 'card' });
   const sel = el('select');
@@ -177,7 +198,14 @@ function renderGroup() {
   ctr.append(el('span', { class: 'small' }, '离线'), mkSel('offSel', [['O0', 'O0 V2.1'], ['O1', 'O1 选择'], ['O2', 'O2 局部节律']], state.offline, v => state.offline = v));
   ctr.append(el('span', { class: 'small' }, '轨迹'), mkSel('trajSel', [[0, 'T0 B 周期约束'], [1, 'T1 局部节律'], [2, 'T2 陀螺稳定']], state.traj, v => state.traj = +v));
   ctr.append(el('span', { class: 'small' }, '波形'), mkSel('chSel', [['amag', '|a|-1'], ['lin', '线性加速度模长'], ['gyro', '角速度模长']], state.channel, v => state.channel = v));
-  ctr.append(el('button', { onclick: () => { if (!videoEl || !videoEl.src) return; state.playing = !state.playing; state.playing ? videoEl.play() : videoEl.pause(); } }, '播放/暂停'));
+  ctr.append(el('button', { onclick: () => {
+    if (!videoEl || !videoEl.src) return;
+    if (videoEl.paused) {
+      state.playing = true;
+      const p = videoEl.play();
+      if (p && p.catch) p.catch(() => { state.playing = false; });
+    } else { state.playing = false; videoEl.pause(); }
+  } }, '播放/暂停'));
   const speedSel = mkSel('spdSel', [[0.25, '0.25×'], [0.5, '0.5×'], [1, '1×'], [2, '2×']], state.speed, v => { state.speed = +v; if (videoEl) videoEl.playbackRate = state.speed; });
   ctr.append(speedSel);
   ctr.append(el('button', { onclick: () => stepFrame(-1) }, '上一帧'), el('button', { onclick: () => stepFrame(1) }, '下一帧'));
@@ -190,21 +218,26 @@ function renderGroup() {
   const vc = el('div', { class: 'card' });
   vc.append(el('div', { class: 'lg' }, '视频与原视频腕点'));
   const wrap = el('div', { class: 'videoWrap' });
-  videoEl = el('video', { id: 'vid', controls: '', playsinline: '', preload: 'metadata' });
-  if (g.sync) {
-    videoEl.src = '/video/' + g.sync.videoId;
-    videoEl.onerror = () => { videoEl.replaceWith(el('div', { class: 'small' }, '无法加载本地视频。请用 tools/wrist_report_server.py 打开本报告（仅监听 127.0.0.1 且只放行配对白名单）。')); };
-  } else {
-    videoEl.replaceWith(el('div', { class: 'small' }, '该组没有可靠配对的同步视频（无配对或同步覆盖不足），只展示 IMU 波形与轨迹。'));
-    videoEl = null;
-  }
   overlayCanvas = el('canvas', { id: 'overlay', width: 540, height: 960 });
   poseCanvas = el('canvas', { id: 'pose2d', width: 360, height: 420 });
-  if (videoEl) {
+  if (g.sync) {
+    videoEl = el('video', { id: 'vid', controls: '', playsinline: '', preload: 'metadata' });
+    videoEl.src = '/video/' + g.sync.videoId;
+    videoEl.onerror = () => {
+      const alt = el('div', { class: 'small' }, '无法加载本地视频。请用 tools/wrist_report_server.py 打开本报告（仅监听 127.0.0.1 且只放行配对白名单）。');
+      if (videoEl && videoEl.parentNode) videoEl.replaceWith(alt);
+      videoEl = null; state.playing = false;
+    };
     wrap.append(videoEl, overlayCanvas); vc.append(wrap);
     videoEl.addEventListener('loadedmetadata', () => { overlayCanvas.width = videoEl.videoWidth; overlayCanvas.height = videoEl.videoHeight; overlayCanvas.style.width = videoEl.clientWidth + 'px'; overlayCanvas.style.height = 'auto'; });
     videoEl.addEventListener('timeupdate', () => onTime());
     videoEl.addEventListener('seeked', () => onTime());
+    videoEl.addEventListener('play', () => { state.playing = true; });
+    videoEl.addEventListener('pause', () => { state.playing = false; });
+  } else {
+    videoEl = null;
+    wrap.append(el('div', { class: 'small' }, '该组没有可靠配对的同步视频（无配对或同步覆盖不足），只展示 IMU 波形与轨迹。'));
+    vc.append(wrap);
   }
   const pv = el('div'); pv.append(el('div', { class: 'lg', style: 'margin-top:8px' }, '本地姿态腕点（自动估计，需人眼复核）'), poseCanvas);
   vc.append(pv);
@@ -220,12 +253,15 @@ function renderGroup() {
   rcCum.append(el('div', { class: 'lg', style: 'margin-top:8px' }, '累计计数（实线=实时确认时刻；虚线=离线峰时刻）'), cumCanvas = el('canvas', { width: 900, height: 150 }));
   const rcRep = el('div');
   rcRep.append(el('div', { class: 'lg', style: 'margin-top:8px' }, '相对三维轨迹（同组共用比例尺，可拖动旋转）'), trajCanvas = el('canvas', { width: 900, height: 320 }));
+  bindTrajDrag(trajCanvas);
   const tctr = el('div', { class: 'controls' });
   tctr.append(el('button', { onclick: () => { state.topView = !state.topView; drawAll(); } }, '侧视 / 俯视切换'));
   tctr.append(el('button', { onclick: () => { state.rotX = -0.35; state.rotZ = 0.6; drawAll(); } }, '重置视角'));
   tctr.append(el('span', { class: 'small' }, '拖动轨迹画布旋转。实线=去程，虚线=观察到的回程。无法分折返的发力保留序号并标“缺失”。'));
   const focusSel = el('select', { id: 'focusSel' });
+  focusSelEl = focusSel;
   const repsForFocus = g.reps[state.offline] || [];
+  if (repsForFocus.length && state.rep >= repsForFocus.length) state.rep = 0;
   repsForFocus.forEach((r, i) => { const o = el('option', { value: i }, `离线第 ${i + 1} 次`); if (i === state.rep) o.selected = true; focusSel.append(o); });
   focusSel.onchange = () => { state.rep = +focusSel.value; drawAll(); };
   tctr.append(focusSel);
@@ -258,9 +294,9 @@ function renderGroup() {
     }
     tbl.append(el('tr', { class: 'click', onclick: () => { state.rep = i; jumpToRep(i); } },
       el('td', null, state.offline), el('td', null, i + 1), el('td', null, fx(r.peakMs, 0)),
-      el('td', null, tInfo ? fx(tInfo.startMs ?? '', 0) : '—'),
-      el('td', null, tInfo ? fx(tInfo.turnMs ?? '', 0) : '—'),
-      el('td', null, tInfo ? fx(tInfo.endMs ?? '', 0) : '—'),
+      el('td', null, tInfo ? fx(repMs(g, tInfo, 'start'), 0) : '—'),
+      el('td', null, tInfo ? fx(repMs(g, tInfo, 'turn'), 0) : '—'),
+      el('td', null, tInfo ? fx(repMs(g, tInfo, 'end'), 0) : '—'),
       el('td', null, span), el('td', null, r.returned ? '是' : '否'), el('td', null, r.weak ? '是' : '否'),
       el('td', null, `${r.start ?? '—'}/${r.turn ?? '—'}/${r.end ?? '—'}`), el('td', null, r.returned ? '' : '主程或回程证据不足，保留计数')));
   });
@@ -315,8 +351,9 @@ function drawWave(g) {
   if (g.traj) g.traj.reps.forEach((r, i) => {
     if (!r.out) return;
     ctx.fillStyle = i === state.rep ? '#ffd166' : '#63d48b';
-    if (r.startMs != null) { ctx.beginPath(); ctx.arc(X(r.startMs), H - padB, 2.5, 0, 7); ctx.fill(); }
-    if (r.turnMs != null) { ctx.beginPath(); ctx.arc(X(r.turnMs), padT + 16, 2.5, 0, 7); ctx.fill(); }
+    const sMs = repMs(g, r, 'start'), tMs = repMs(g, r, 'turn');
+    if (sMs != null) { ctx.beginPath(); ctx.arc(X(sMs), H - padB, 2.5, 0, 7); ctx.fill(); }
+    if (tMs != null) { ctx.beginPath(); ctx.arc(X(tMs), padT + 16, 2.5, 0, 7); ctx.fill(); }
   });
   if (g.sync) {
     ctx.fillStyle = '#63d48b';
@@ -410,12 +447,14 @@ function drawTraj(g) {
 
 function stepFrame(dir) {
   if (!videoEl) return;
-  const g = state.group; const pose = POSE[g.sync.videoId];
-  if (!pose) return;
+  const g = state.group; const pose = g.sync ? POSE[g.sync.videoId] : null;
+  if (!pose || !pose.t || !pose.t.length) return;
   let idx = 0; const t = videoEl.currentTime;
   for (let i = 0; i < pose.t.length; i++) if (pose.t[i] <= t) idx = i;
   idx = Math.max(0, Math.min(pose.t.length - 1, idx + dir));
-  videoEl.pause(); state.playing = false; videoEl.currentTime = pose.t[idx];
+  const dur = Number.isFinite(videoEl.duration) ? videoEl.duration : Infinity;
+  const target = Math.max(0, Math.min(dur, pose.t[idx]));
+  state.playing = false; videoEl.pause(); videoEl.currentTime = target;
   onTime();
 }
 function jumpRep(dir) {
@@ -428,6 +467,7 @@ function jumpToRep(i) {
   const g = state.group; const reps = g.reps[state.offline] || [];
   const r = reps[i]; if (!r) return;
   state.rep = i;
+  if (focusSelEl && [...focusSelEl.options].some(o => o.value === String(i))) focusSelEl.value = String(i);
   if (videoEl && g.sync) { videoEl.pause(); state.playing = false; const tv = (r.peakMs / 1000 - g.sync.b) / g.sync.a; videoEl.currentTime = Math.max(0, Math.min(videoEl.duration || 1e9, tv)); }
   drawAll(); onTime();
 }
@@ -468,13 +508,6 @@ function drawPose(g, tVid) {
     oc.beginPath(); oc.moveTo(wx - 14, wy); oc.lineTo(wx + 14, wy); oc.moveTo(wx, wy - 14); oc.lineTo(wx, wy + 14); oc.stroke();
   }
 }
-trajCanvas.addEventListener('pointerdown', e => {
-  const start = { x: e.clientX, y: e.clientY, rx: state.rotX, rz: state.rotZ };
-  const move = ev => { state.rotZ = start.rz + (ev.clientX - start.x) * 0.01; if (!state.topView) state.rotX = Math.max(-1.4, Math.min(1.4, start.rx + (ev.clientY - start.y) * 0.01)); drawTraj(state.group); };
-  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
-});
-
 function renderStress() {
   const box = $('#stress'); box.innerHTML = '';
   const c1 = el('div', { class: 'card' });
