@@ -188,4 +188,4 @@ function analyze(raw){
   const ratio=quantile(reps.flatMap(r=>[r.ratio,r.backRatio]).filter(v=>v!=null));
   return {blocks,reps,points,count:reps.length,ratio,dropped:raw.length-valid.length};
 }
-module.exports={analyze,quantile,attitude};
+module.exports={analyze,quantile,attitude,measure};

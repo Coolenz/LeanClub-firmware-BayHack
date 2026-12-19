@@ -125,6 +125,23 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
         p.wait_for_function("document.querySelector('#comparison').textContent.includes('离线复核 6 次')")
         assert f'上组实时 {count} 次' in p.inner_text('#comparison')
         assert p.evaluate('records[0].actualReps===null')
+        with p.expect_popup() as popup:
+            p.locator('.log a').first.click()
+        review=popup.value
+        review.on('pageerror',lambda e:errors.append(str(e)))
+        review.wait_for_selector('#rep button')
+        assert review.input_value('#basis')=='strokes'
+        assert '周期约束' in review.inner_text('#method')
+        assert review.locator('#rep button').count()==count
+        review.locator('#rep button').last.click()
+        assert '第 6 次' in review.inner_text('#readout') and 'cm' in review.inner_text('#readout')
+        review.select_option('#basis','reps')
+        assert review.locator('#rep button').count()==6
+        review.locator('#rep button').first.click()
+        assert '第 1 次' in review.inner_text('#readout')
+        review.set_viewport_size({'width':320,'height':790})
+        assert review.evaluate('document.body.scrollWidth')<=320
+        review.close()
         send([1301])
         assert int(p.inner_text('#liveCount'))==count
         assert p.locator('#ticks li').count()==count

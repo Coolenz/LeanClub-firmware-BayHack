@@ -4,6 +4,7 @@ const Eval=require('./wrist_eval'),Wrist=require('../web/wrist_cycles');
 const Period=require('./trajectory_period'),Gyro=require('./trajectory_gyro');
 const Sim=require('./simulate_imu');
 const Candidate=require('./wrist_candidate');
+const {windows,segments}=require('./wrist_trajectory');
 const {quantile}=Wrist;
 const names=['原版','周期约束','陀螺融合','融合＋周期'];
 const median=xs=>quantile(xs.filter(Number.isFinite));
@@ -15,49 +16,16 @@ const round=x=>Number.isFinite(x)?+x.toFixed(4):null;
 const metrics=['scatter','closure','bend','span','loss'];
 const groupMetrics=rows=>Object.fromEntries(metrics.map(k=>[k,round(median(rows.map(r=>r[k])))]));
 
-// Freeze one set of windows for all four solutions. Use the recording-page
-// peaks and the original vertical estimate, including the short recordings
-// where the offline detector cannot establish a three-peak rhythm.
-function windows(frames,base,events,periodMs){
-  const P=periodMs||median(events.slice(1).map((e,i)=>e.peakMs-events[i].peakMs))||2000;
-  function extreme(lo,hi,sign){
-    let best=-1;
-    for(let i=0;i<frames.length&&frames[i].t<=hi;i++){
-      if(frames[i].t<lo)continue;
-      if(best<0||sign*base[i][2]>sign*base[best][2])best=i;
-    }
-    return best;
-  }
-  const starts=events.map(e=>extreme(e.peakMs-.35*P,e.peakMs+.08*P,-e.sign));
-  return events.map(({peakMs,sign},i)=>{
-    const start=starts[i],limit=frames[starts[i+1]]?.t??frames.at(-1).t;
-    const turn=extreme(Math.max(peakMs,frames[start]?.t??0),Math.min(limit,peakMs+.52*P),sign);
-    if(start<0||turn<=start)return null;
-    const end=extreme(frames[turn].t,Math.min(limit,peakMs+1.12*P),-sign);
-    const h=sign*(base[turn][2]-base[start][2]);
-    const out=frames[turn].t-frames[start].t>=180 && h>.045;
-    const returned=out&&frames[end].t-frames[turn].t>=220 &&
-      sign*(base[turn][2]-base[end][2])>=.7*h;
-    return {start,turn,end,peakMs,out,returned};
-  });
-}
-
 function reconstruct(raw,events=Eval.replay(raw).events){
   const result=Wrist.analyze(raw);
   const paths=names.map(()=>[]),windowsByPeak=new Map(),blocks=[];
-  for(const b of result.blocks){
+  for(const {b,frames,base,group,cuts,opts,estimate} of segments(raw,result,events)){
     const offset=paths[0].length;
-    const frames=b.points.map(p=>({...raw[p.frameNo-1],t:p.t-b.start}));
-    const base=b.points.map(p=>p.p);
-    const group=events.filter(e=>e.peakMs>=b.start&&e.peakMs<=b.points.at(-1).t);
-    const local=group.map(e=>({...e,peakMs:e.peakMs-b.start}));
-    const cuts=windows(frames,base,local,b.periodMs);
     cuts.forEach((w,i)=>{
       if(w)windowsByPeak.set(group[i].peakMs,{start:w.start+offset,turn:w.turn+offset,
         end:w.end+offset,out:w.out,returned:w.returned,block:blocks.length});
     });
-    const opts={periodMs:b.periodMs,reps:cuts.filter(r=>r?.out)};
-    const variants=[base,Period.solve(frames,opts),Gyro.solve(frames),
+    const variants=[base,estimate.points,Gyro.solve(frames),
       Period.solve(frames,{...opts,clean:Gyro.correct(frames)})];
     variants.forEach((ps,j)=>{
       if(ps.length!==frames.length||!ps.every(p=>p.length===3&&p.every(Number.isFinite)))
@@ -133,8 +101,9 @@ function errorsAtCommonFrames(main,other,indices){
 }
 
 function analyze(record,pack){
-  const {frames}=Eval.decode(record.lines);
-  const base=Eval.compare(record),events=base.events;
+  const {frames,missing}=Eval.decode(record.lines);
+  if(missing!==record.missing)throw Error('缺帧数与元数据不一致');
+  const {events}=Eval.replay(frames);
   const main=reconstruct(frames,events);
   const {scores,indices}=measure(main.paths,main.reps);
   const keep=frames.flatMap((_,i)=>i%25===12?[]:[i]);
@@ -142,11 +111,13 @@ function analyze(record,pack){
   const losses=errorsAtCommonFrames(main,rerun,keep);
   scores.forEach((s,k)=>s.loss=losses[k]);
   const candidate=Candidate.detect(frames);
-  const counts=[base.realtime,base.count,candidate.length];
+  const counts=[events.length,main.result.count,candidate.length];
   const lossCounts=[Eval.replay(thinned).realtime,rerun.result.count,Candidate.detect(thinned).length];
-  const {exercise,setNo,actual,source,missing,dropped,durationMs,hz,coarse}=base;
+  const {exercise,setNo,actual,source}=record;
+  const {dropped}=main.result,hz=frames[0].hz,durationMs=(frames.at(-1).us-frames[0].us)/1000;
+  const coarse=require('../web/solver').checkSource(frames).axes;
   return {pack,exercise,setNo,actual,source,missing,dropped,durationMs,hz,coarse,frames:frames.length,
-    counts,lossCounts,peaks:[events.map(e=>e.peakMs),base.reps.map(r=>r.peakMs),candidate],
+    counts,lossCounts,peaks:[events.map(e=>e.peakMs),main.result.reps.map(r=>r.peakMs),candidate],
     detected:events.map(e=>round(e.detectedMs)),reps:main.reps,blocks:main.blocks,indices,
     scores:scores.map(s=>groupMetrics([s])),
     trace:main.result.points.map((p,i)=>[round(p.t),p.frameNo,...main.paths.flatMap(ps=>ps[i].map(round))])};

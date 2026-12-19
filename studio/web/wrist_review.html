@@ -29,7 +29,13 @@ canvas{display:block;width:100%;min-width:0}#path{height:320px}#time{height:217p
 .plot{min-width:0}.plot .line{min-height:32px}.keys{gap:6px 14px;font-size:12px;color:var(--muted)}
 .keys span:before{display:inline-block;content:"";width:16px;border-top:3px solid var(--out);vertical-align:middle;margin-right:6px}
 .keys .return:before{border-color:var(--back);border-top-style:dashed}.keys .weak:before{width:7px;height:7px;border:2px solid var(--amber);border-radius:50%}
-#rep{gap:5px;margin:4px 0 10px}#rep button{min-width:35px;padding:6px 9px}#rep button.weak{color:var(--amber)}
+#rep{gap:3px;margin:6px 0 10px}#rep button{flex:1 0 34px;max-width:75px;padding:4px 1px;font-size:12px;border-radius:6px}
+#rep button.weak{color:var(--amber)}
+#rep span{display:flex;align-items:end;justify-content:center;height:38px;margin:3px 0}
+#rep i{display:block;width:52%;background:var(--out);border-radius:3px 3px 0 0}
+#rep small{display:block;color:inherit;font-size:11px}
+#rep button[aria-pressed=true] i{background:currentColor}
+#basis{font-size:13px;padding:3px 6px;min-height:32px}
 #rep button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
 #readout{min-height:46px;font-size:13px;background:var(--tint);padding:10px 13px;border-radius:9px}
 #readout b{margin-right:12px}.notes{border-top:1px solid var(--rule);padding-top:12px;margin-top:12px}
@@ -81,7 +87,7 @@ header{margin-bottom:14px}
 }
 </style>
 <main>
-<header><strong>LeanClub Lab</strong><small>V2.2　/　手腕 IMU · 逐帧回放</small></header>
+<header><strong>LeanClub Lab</strong><small>V2.4　/　手腕 IMU · 逐帧回放</small></header>
 <h1>实时计次与离线复核</h1>
 <p class="minor" id="intro"></p>
 <div id="stats" class="summary"></div>
@@ -106,14 +112,16 @@ header{margin-bottom:14px}
 <p id="stepSummary" class="minor"></p>
 <div class="views">
  <div class="plot">
- <div class="line"><b>离线手腕投影</b><div class="keys row"><span>发力</span><span class="return">回程</span></div></div>
+ <div class="line"><b id="method"></b><div class="keys row"><span>发力</span><span class="return">回程</span></div></div>
  <canvas id="path" aria-label="同组相对轨迹叠加，横纵等比例"></canvas>
- <small>同组共用投影方向，每次起点归零。灰线为同组其他动作，横纵等比例。下方轨迹与分段由整组离线解算。</small>
+ <small>灰线为同组其他动作。每次起点归零，整组共用一个比例尺，每个连续段共用一个投影方向。轨迹在保存后估算。</small>
  </div>
  <div class="plot">
  <div class="line"><b>整组加速度与发力时刻</b><div class="keys row"><span>发力峰</span><span class="weak">弱峰</span></div></div>
  <canvas id="time" aria-label="平滑后的加速度合量减一，标记发力峰"></canvas>
- <div id="rep" class="row" aria-label="选择单次动作"></div>
+ <div class="line"><small>起点到折返点的估计直线距离 · cm</small>
+ <select id="basis" aria-label="选择轨迹分段依据"><option value="strokes">按实时发力</option><option value="reps">按离线峰</option></select></div>
+ <div id="rep" class="row" aria-label="按动作序号选择轨迹"></div>
  <div id="readout" aria-live="polite"></div>
  </div>
 </div>
@@ -132,8 +140,9 @@ header{margin-bottom:14px}
 <p>V2.2 实时计数器只看已经到达的帧。它用过去的波形检测发力和制动，确认后立即加一，停止时不补数。蓝线使用确认帧的设备时间，绿虚线使用整组离线计算出的发力峰位置。图中两条线都基于同一条录制，虚线不代表现场已有的读数。</p>
 <p>两种算法的峰在同一连续段内按时间顺序一对一匹配，允许相差 500 毫秒。延迟从离线峰算到实时加一，用设备时间估算，不含 USB、蓝牙和界面开销。人工标签只有每组次数，无法独立验证每次发力时间。未确认组只参与算法对比，不计入人工评分。</p>
 <p>V2.0 使用默认 15 cm 门槛和 70% 回程要求。实时回放从每组第一帧冷启动。V2.1 读取整组数据，从加速度合量估计节拍，统计有运动支持的主发力峰。圈出的弱峰借助邻近节奏保留。已确认的次数只用于评分，按组比较，逐次时间点没有人工标注。</p>
-<p>回程达标表示估计回程至少覆盖主行程竖直幅度的 70%，持续至少 0.22 秒。收尾不完整也可能看得到一次发力。无稳定节律时可以不计次。间隔超过 100 毫秒时另起连续段。</p>
-<p>侧视轨迹取自手腕 IMU。用模块姿态分离重力，抑制孤立跳变，三个方向以相同的 0.22 Hz 截止频率进行双向带限积分。相对位移有漂移，水平正向由数据决定。偏离度为三维单程各点到首尾直线的均方根距离除以弦长，统计有效去程和达标回程的中位数。越小越接近直线，噪声也会增大偏离度。</p>
+<p>可评估的主行程至少 0.18 秒，竖直变化超过 4.5 cm，三维弦长至少 5 cm。回程达标表示估计回程至少覆盖该竖直幅度的 70%，持续至少 0.22 秒。小幅发力仍保留计次。间隔超过 100 毫秒时另起连续段。</p>
+<p>V2.4 默认按实时发力分段，也可切换到离线峰。切换只改变动作边界，两种计数和底层轨迹均保留。逐组表中的回程按离线峰统计。柱高表示手腕起点到估计折返点的三维直线距离，每组按最大值绘制，保留组内幅度差异。</p>
+<p>B 周期约束法用模块姿态分离重力，抑制孤立跳变，按节拍选择积分截止频率，再用相邻起点和折返点估算慢漂移。节拍证据不足时沿用 0.22 Hz 固定截止频率。偏离度是三维单程各点到首尾直线的均方根距离除以弦长，越小越接近直线。噪声也会增大偏离度。</p>
 <p>未用直线、圆弧或动作模板约束结果。没有同步影像或位置真值，曲线只能用于比较趋势。实时显示以计次为主，图中轨迹由整组离线计算。</p>
 </details>
 </section>
@@ -169,6 +178,7 @@ for(const [label,value,context] of [
  wrap.append(el('small',label),n,el('small',context));$('stats').append(wrap);
 }
 let current=sets[0],selected=0;
+const actions=()=>current[$('basis').value];
 const tableRows=sets.map(r=>{
  const row=el('tr',''),cell=el('td',''),b=button(name(r),false,()=>{select(r);$('panel').scrollIntoView({block:'start'})});
  cell.append(b);row.append(cell);
@@ -211,7 +221,8 @@ function seek(value){
  const live=r.events.map(e=>e.detectedMs),offline=r.reps.map(e=>e.peakMs);
  const count=a=>a.filter(t=>t<=cursor).length;
  const l=count(live),o=count(offline),delta=l-o;
- if(offline.length&&selected!==Math.max(0,o-1))choose(Math.max(0,o-1),false);
+ const index=Math.max(0,actions().findLastIndex(e=>e.peakMs<=cursor));
+ if(selected!==index)choose(index,false);
  $('nowLive').textContent=l+' 次';$('nowOffline').textContent=o+' 次';
  $('diff').textContent=delta===0?'此刻计次相同':'此刻实时'+(delta>0?'多':'少')+Math.abs(delta)+' 次';
  const c=surface('steps'),L=30,W=c.w-14,T=19,H=c.h-26;
@@ -253,11 +264,11 @@ $('play').onclick=()=>{
 $('scrub').oninput=()=>jump(+$('scrub').value);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPlayback()});
 function draw(){
- const r=current,e=r.reps[selected],tr=r.trace;
+ const r=current,list=actions(),e=list[selected],tr=r.trace;
  const a=surface('path'),b=surface('time');
- if(!e)a.txt('没有可显示的重复动作',a.w/2,a.h/2);
+ if(e?.start==null)a.txt(e?'这次发力缺少可用的折返点':'没有可显示的重复动作',a.w/2,a.h/2);
  else{
-   const paths=r.reps.map(v=>tr.slice(v.start,v.end+1).map(t=>[t[1]-tr[v.start][1],t[2]-tr[v.start][2]]));
+   const paths=list.map(v=>v.start==null?[]:tr.slice(v.start,v.end+1).map(t=>[t[1]-tr[v.start][1],t[2]-tr[v.start][2]]));
    let l=0,h=0,lo=0,hi=0;
    for(const p of paths)for(const [x,z] of p){l=Math.min(l,x);h=Math.max(h,x);lo=Math.min(lo,z);hi=Math.max(hi,z)}
    const k=Math.min((a.w-62)/Math.max(h-l,10),(a.h-62)/Math.max(hi-lo,10));
@@ -272,7 +283,7 @@ function draw(){
    a.txt('高度 cm',4,13,'left');a.txt('水平 cm',a.w-2,13,'right');
    const px=paths.map(p=>p.map(([x,y])=>[X(x),Y(y)]));
    a.ctx.globalAlpha=.29;
-   px.forEach((p,i)=>{if(i!==selected)a.line(p,'muted',1.2)});
+   px.forEach((p,i)=>{if(i!==selected&&p.length)a.line(p,'muted',1.2)});
    a.ctx.globalAlpha=1;
    const pts=px[selected],j=e.turn-e.start;
    a.line(pts.slice(0,j+1),'out',3);a.line(pts.slice(j),'back',2.2,[5,4]);
@@ -283,40 +294,61 @@ function draw(){
  extent=Math.ceil(extent*10)/10;
  const L=38,H=b.h-29,W=b.w-14,T=31,mid=(T+H)/2;
  const X=t=>L+(W-L)*t/length,Y=q=>mid-q*(H-T)*.46/extent;
- if(e){b.ctx.fillStyle=col('hover');b.ctx.fillRect(X(tr[e.start][0]),22,X(tr[e.end][0])-X(tr[e.start][0]),H-22)}
+ if(e?.start!=null){b.ctx.fillStyle=col('hover');b.ctx.fillRect(X(tr[e.start][0]),22,X(tr[e.end][0])-X(tr[e.start][0]),H-22)}
  for(const g of [-extent,0,extent]){
    b.line([[L,Y(g)],[W,Y(g)]],'rule');b.txt(g.toFixed(1),L-7,Y(g)+4,'right');
  }
  const dt=[500,1000,2000,5000,10000,30000,60000,300000].find(v=>length/v<(W-L)/39)||600000;
  for(let t=0;t<length;t+=dt)b.txt(t/1000+'s',X(t),b.h-8);
  for(const v of r.blocks)b.line(v.signal.map((q,i)=>[X(v.start+i*20),Y(q)]),'main',1.65);
- r.reps.forEach((q,i)=>{
-   const x=X(q.peakMs),blk=r.blocks.findLast(v=>v.start<=q.peakMs),y=Y(blk.signal[Math.round((q.peakMs-blk.start)/20)]||0);
+ list.forEach((q,i)=>{
+   const x=X(q.peakMs),blk=r.blocks.findLast(v=>v.start<=q.peakMs);
+   const y=Y(blk?.signal[Math.round((q.peakMs-blk.start)/20)]||0);
    if(i===selected)b.line([[x,20],[x,H]],'out',1.3,[3,4]);
-   if(i===selected||r.count*24<W-L)b.txt(i+1,x,15,'center',i===selected?'main':'muted');
+   if(i===selected||list.length*24<W-L)b.txt(i+1,x,15,'center',i===selected?'main':'muted');
    b.dot(x,y,i===selected?5:3,q.weak?'amber':'out',q.weak);
  });
  b.txt('g',8,15,'left');
  $('time').onclick=evt=>{
    const x=evt.clientX-$('time').getBoundingClientRect().left;
-   if(e)choose(r.reps.reduce((k,v,i)=>Math.abs(x-X(v.peakMs))<Math.abs(x-X(r.reps[k].peakMs))?i:k,0));
+   if(e)choose(list.reduce((k,v,i)=>Math.abs(x-X(v.peakMs))<Math.abs(x-X(list[k].peakMs))?i:k,0));
  };
 }
 function choose(i,move=true){
  selected=i;
- const r=current,e=r.reps[i];
+ const r=current,e=actions()[i],byLive=actions()===r.strokes;
+ const block=e&&r.blocks.findLast(v=>v.start<=e.peakMs);
+ const mode={period:'B · 周期约束',adaptive:'节拍自适应',fixed:'固定 0.22 Hz'};
+ $('method').textContent='手腕轨迹'+(block?'　'+mode[block.trajectory]:'');
  Array.from($('rep').children).forEach((b,k)=>b.setAttribute('aria-pressed',String(i===k)));
  $('readout').replaceChildren();
  if(e){
-   const match=r.matches.find(m=>m.rep===i),live=match&&r.events[match.event];
+   const match=r.matches.find(m=>byLive?m.event===i:m.rep===i);
+   const live=r.events[byLive?i:match?.event],offline=r.reps[byLive?match?.rep:i];
    $('readout').append(el('b','第 '+(i+1)+' 次'+(e.weak?' · 弱峰':'')),
-    el('span',sec(r.trace[e.start][0])+' – '+sec(r.trace[e.end][0])+' 秒 · '+(e.returned?'回程达标':'未观察到足够回程')),
-    el('div','离线峰 '+sec(e.peakMs)+' 秒　'+(live?'实时显示 '+sec(live.detectedMs)+' 秒　延迟 '+ms(match.lagMs):'未配对到实时计次')),
-    el('div','估计折返 '+sec(r.trace[e.turn][0])+' 秒　去程偏离 '+pct(e.ratio)));
-   if(move)jump(live?(live.detectedMs+e.peakMs)/2:e.peakMs);
+    el('span',e.start==null?'保留发力记录，折返点不明':e.spanCm.toFixed(1)+' cm　'+(e.returned?'回程达标':'未观察到足够回程')),
+    el('div',(live?'实时显示 '+sec(live.detectedMs)+' 秒':'未配对到实时计次')+'　'+
+      (offline?'离线峰 '+sec(offline.peakMs)+' 秒':'未配对到离线峰')+(match?'　延迟 '+ms(match.lagMs):'')));
+   if(e.start!=null)$('readout').append(el('div',sec(r.trace[e.start][0])+' – '+sec(r.trace[e.end][0])+
+     ' 秒　估计折返 '+sec(r.trace[e.turn][0])+' 秒　去程偏离 '+pct(e.ratio)));
+   if(move)jump(byLive?e.detectedMs:e.peakMs);
  }else $('readout').textContent='未检出稳定重复节奏。';
  draw();
 }
+function showActions(){
+ const list=actions(),max=list.reduce((m,e)=>Math.max(m,e.spanCm??0),0)||1;
+ $('rep').replaceChildren(...list.map((e,i)=>{
+   const b=button(i+1,false,()=>choose(i)),bar=el('span',''),fill=el('i','');
+   const cm=e.spanCm?.toFixed(1);
+   fill.style.height=(100*(e.spanCm??0)/max)+'%';
+   bar.append(fill);b.append(bar,el('small',cm??'—'));
+   if(e.weak)b.className='weak';
+   b.setAttribute('aria-label','第 '+(i+1)+' 次'+(e.weak?' 弱峰':'')+(cm?'，估计 '+cm+' 厘米':'，折返点不明'));
+   return b;
+ }));
+ choose(Math.max(0,list.findLastIndex(e=>e.peakMs<=cursor)),false);
+}
+$('basis').onchange=showActions;
 function select(r){
  current=r;
  $('moves').replaceChildren();
@@ -328,22 +360,19 @@ function select(r){
  }
  $('sets').replaceChildren(...sets.filter(v=>v.exercise===r.exercise).map(v=>button('第 '+v.setNo+' 组',v===r,()=>select(v))));
  $('title').textContent=r.exercise+'　/　第 '+r.setNo+' 组';
- $('detail').textContent='人工 '+(r.actual??'待确认')+'　·　实时 '+r.realtime+'　·　离线 '+(r.count?r.count+' 次发力':'未检出稳定节奏')+'　·　回程达标 '+r.reps.filter(e=>e.returned).length+' 次　·　偏离度 '+pct(r.ratio);
+ $('detail').textContent='人工 '+(r.actual??'待确认')+'　·　实时 '+r.realtime+' 次　·　离线 '+(r.count?r.count+' 次发力':'未检出稳定节奏')+'　·　离线回程达标 '+r.reps.filter(e=>e.returned).length+' 次　·　离线偏离度 '+pct(r.ratio);
  $('timing').textContent='本组峰值配对 '+r.matches.length+' 次　·　出数延迟中位数 '+ms(median(r.matches.map(m=>m.lagMs)))+'　·　仅实时 '+(r.realtime-r.matches.length)+' 次　·　仅离线 '+(r.count-r.matches.length)+' 次';
  const turns=r.matches.map(m=>r.events[m.event].detectedMs-r.trace[r.reps[m.rep].turn][0]);
  $('stepSummary').textContent='实线在计数器实际加一时上升。虚线标出整组结束后识别出的发力峰，浅色区显示两者的时间差。'+
    (turns.length?'本组有 '+turns.filter(t=>t<0).length+' 次在估计折返前已加一。':'')+'计次表示发力，不要求完成回程。';
  $('scrub').max=Math.ceil(duration());
- $('rep').replaceChildren(...r.reps.map((e,i)=>{
-   const b=button((i+1)+(e.weak?' ○':''),false,()=>choose(i));
-   if(e.weak)b.className='weak';b.setAttribute('aria-label','第 '+(i+1)+' 次'+(e.weak?' 弱峰':''));
-   return b;
- }));
+ for(const opt of $('basis').options)opt.disabled=!r[opt.value].length;
+ $('basis').value=r.strokes.length||!r.reps.length?'strokes':'reps';
  $('hint').textContent=r.frames+' 帧　·　'+sec(r.trace.at(-1)?.[0]||0)+' 秒　·　缺失 '+r.missing+' 帧　·　剔除 '+r.dropped+' 帧全零加速度　·　抑制 '+sum(r.blocks,b=>b.spikes)+' 处孤立姿态跳变'+(r.coarse.length?'　·　陀螺仪 '+r.coarse.join('/')+' 轴疑似量化异常':'');
  tableRows.forEach((row,i)=>{row.classList.toggle('active',sets[i]===r);row.querySelector('button').setAttribute('aria-pressed',String(sets[i]===r))});
- choose(0,false);
- const m=r.matches.find(v=>v.rep===0);
- jump(m?(r.events[m.event].detectedMs+r.reps[m.rep].peakMs)/2:0);
+ showActions();
+ const first=actions()[0];
+ jump(first?.detectedMs??first?.peakMs??0);
 }
 if(sets[0].stress){
  $('robust').hidden=false;

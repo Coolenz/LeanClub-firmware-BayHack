@@ -4,6 +4,7 @@ const {isMainThread,workerData,parentPort}=require('node:worker_threads');
 const Motion=require('../web/motion'),Solver=require('../web/solver');
 const Adaptive=require('../web/adaptive'),Rep=require('../web/repetitions');
 const Wrist=require('../web/wrist_cycles');
+const Trajectory=require('./wrist_trajectory');
 const {Counter}=require('../web/wrist_live');
 const windowMs=500;
 
@@ -57,6 +58,7 @@ function compare(record){
   // Run the predictors without exercise, group, expected count or set metadata.
   const {realtime,events}=replay(frames);
   const result=Wrist.analyze(frames);
+  const trajectory=Trajectory.build(frames,result,events);
   const matches=match(events,result.reps,result.blocks.map(b=>[b.start,b.points.at(-1).t]));
   const live=Solver.solve(frames).frames,filter=new Rep.Vertical();
   const current=Rep.analyze(live.map(f=>filter.push(f)));
@@ -64,15 +66,16 @@ function compare(record){
   const check=Solver.checkSource(frames);
   const {exercise,setNo,actual,source}=record;
   const round=x=>Number(x.toFixed(3));
-  const trace=result.points.map(({t,x,z,p,frameNo})=>[round(t),round(x*100),round(z*100),
+  const trace=trajectory.points.map(({t,x,z,p,frameNo})=>[round(t),round(x*100),round(z*100),
     frameNo,round(p[0]*100),round(p[1]*100)]);
   return {exercise,setNo,actual,source,missing,dropped:result.dropped,frames:frames.length,hz:frames[0].hz,
     durationMs:(frames.at(-1).us-frames[0].us)/1000,
     old:old.count,live:current.count,oldTurns:old.cycles.map(c=>c.turnMs),
-    count:result.count,ratio:result.ratio,coarse:check.axes,baselineSource:offline.params.gravitySource,
-    blocks:result.blocks.map(b=>({start:b.start,periodMs:b.periodMs,corr:b.corr,spikes:b.spikes,
+    count:result.count,ratio:trajectory.ratio,coarse:check.axes,baselineSource:offline.params.gravitySource,
+    blocks:result.blocks.map((b,i)=>({start:b.start,periodMs:b.periodMs,corr:b.corr,spikes:b.spikes,
+      trajectory:trajectory.methods[i],
       polarity:b.polarity,signal:b.signal.map(round)})),
-    reps:result.reps,trace,realtime,events,matches};
+    reps:trajectory.reps,strokes:trajectory.strokes,trace,realtime,events,matches};
 }
 // Paired perturbations on the same recording, not additional validation sets.
 function stress(frames,count){
@@ -123,9 +126,14 @@ function save(out,data){
     'realtime','realtime_minus_actual','realtime_minus_offline','matched','offline_only','realtime_only','median_lag_ms']];
   const times=[['exercise','set_no','status','offline_no','realtime_no','offline_peak_ms',
     'realtime_peak_ms','detected_ms','peak_delta_ms','lag_ms','offline_turn_ms','detected_minus_turn_ms']];
+  const strokes=[['exercise','set_no','realtime_no','peak_ms','detected_ms','start_frame',
+    'turn_frame','observed_end_frame','chord_cm','return_70pct','out_chord_rms_ratio']];
   const reps=[['exercise','set_no','effort_no','start_frame','turn_frame','observed_end_frame',
     'start_ms','peak_ms','turn_ms','observed_end_ms','return_70pct','weak','out_chord_rms_ratio','return_chord_rms_ratio']];
   for(const r of data.sets){
+    r.strokes.forEach((w,i)=>strokes.push([r.exercise,r.setNo,i+1,w.peakMs,w.detectedMs,
+      ...[w.start,w.turn,w.end].map(k=>r.trace[k]?.[3]),w.spanCm,
+      w.start==null?null:Number(w.returned),w.ratio]));
     summary.push([r.exercise,r.setNo,r.actual,r.source,r.live,r.old,r.count,r.actual==null?null:r.count-r.actual,
       r.reps.filter(e=>e.returned).length,r.reps.filter(e=>e.weak).length,r.ratio,r.frames,r.missing,
       r.blocks.reduce((s,b)=>s+b.spikes,0),r.dropped,r.realtime,r.actual==null?null:r.realtime-r.actual,
@@ -150,6 +158,7 @@ function save(out,data){
   csv('counts.csv',summary);
   csv('efforts.csv',reps);
   csv('realtime.csv',times);
+  csv('strokes.csv',strokes);
   if(data.sets[0]?.stress){
     const cols=['original','time_x085','time_x115','drop_1_of_25','start_400ms_late','end_400ms_early'];
     const values=s=>[s.shorter,s.longer,s.loss,s.late,s.early];
