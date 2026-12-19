@@ -6,7 +6,7 @@
 #include "esp_err.h"
 
 // Serialize all calls with sensor_poll. ESP_OK means the bus is configured,
-// even without an IMU.
+// even without an IMU. Transient attach failures are retried by sensor_poll.
 esp_err_t sensor_init(void);
 
 // Writes one complete little-endian sample on success, leaving out intact on failure.
@@ -22,5 +22,6 @@ const char *sensor_status(void); // "missing", "ready" or "error"
 const char *sensor_mode(void);
 // Use the most recent register bytes when ready. Otherwise diagnose the bus directly.
 void sensor_diagnostics(char *out, size_t capacity);
-// Release both lines and count pulled-up samples, then reattach the bus.
+// Release both lines, then reattach the bus. Non-null counters request the
+// manual line test. The sampler skips the line test during auto-recovery.
 esp_err_t sensor_recover(int *sda_high, int *scl_high);

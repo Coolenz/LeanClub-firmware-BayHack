@@ -23,6 +23,30 @@ function packet() {
 // struct.pack('<QIH16h', ...) followed by Python's binascii.crc_hqx(data, 0xffff).
 const v2 = 'e4qrD+4DAAD9////ZAD/fwGAAAgAAAGA/38u+/9/AYAAIADgACAA4NjcHAxPRk2t';
 const corrupt = 'A'+v2.slice(1);
+test('USB stream overrun discards a partial line without disconnecting the device',async ()=>{
+  const frames=[],errors=[],states=[];
+  let lost=0,control;
+  const link=new DeviceLink(f=>frames.push(f),s=>states.push(s),()=>lost++,e=>errors.push(e));
+  const stream=new ReadableStream({start(c){control=c}});
+  link.protocol=2;link.reader=stream.getReader();
+  link.port={readable:stream,async close(){}};
+  const loop=link.readLoop(stream);
+  control.enqueue(Buffer.from('M2 '+v2.slice(0,16)));
+  await new Promise(resolve=>setImmediate(resolve));
+  let resumed;
+  link.port.readable=new ReadableStream({start(c){resumed=c}});
+  control.error(new Error('buffer overrun'));
+  resumed.enqueue(Buffer.from('S error\nS missing\nM2 '+corrupt+'\nS ready\nM2 '+v2+'\n'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(frames,[Motion.decode(v2)]);
+  assert.deepEqual(errors,['malformed','crc']);
+  assert.deepEqual(states,['error','missing','ready']);
+  assert.equal(lost,0);
+  assert.ok(!link.closed);
+  resumed.close();
+  await loop;
+  assert.equal(lost,1);
+});
 test('V2 decodes 64-bit microseconds and 32-bit sequence, rejects single-bit errors', () => {
   const f = Motion.decode(v2);
   assert.deepEqual(f,{...Motion.decode(packet().toString('base64')),

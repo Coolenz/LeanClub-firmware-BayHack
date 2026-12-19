@@ -57,7 +57,8 @@ $('full').onclick=()=>{
 new ResizeObserver(()=>dirty=true).observe($('path'));
 function controls(){
   const ready=!!link?.info;
-  $('statusText').textContent=connecting?'连接中…':!ready?'设备未连接':(link.type==='usb'?'USB':'蓝牙')+' · '+(sensor==='ready'?'IMU 在线':sensor==='error'?'数据异常':'等待 IMU');
+  $('statusText').textContent=connecting?'连接中…':!ready?'设备未连接':(link.type==='usb'?'USB':'蓝牙')+
+    (sensor==='ready'?' · IMU 在线':' 已连接 · 等待 IMU');
   $('status').className=ready?(sensor==='ready'?'ready':'wait'):'';
   $('usb').hidden=$('ble').hidden=ready;
   $('disconnect').hidden=!ready;
@@ -360,7 +361,8 @@ function display(){
   showQuality(f);
   scene.draw(frames,idx,mode);
   const warn=$('notice');
-  warn.textContent=!isLive?'':sensor==='error'?'IMU 数据异常，请检查 I²C 接线和模块型号':sensor!=='ready'?'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl:'';
+  warn.textContent=!link?.info||(!isLive&&!recording)||sensor==='ready'?'':recording?
+    '本组仍在录制，IMU 恢复后自动续采':'等待 IMU · SDA 接 GPIO'+link.info.sda+'，SCL 接 GPIO'+link.info.scl;
   $('busCheck').hidden=!(isLive&&link?.type==='usb'&&sensor!=='ready'&&!busy);
   if(!$('busCheck').hidden && wiring)warn.textContent=wiring;
   warn.hidden=!warn.textContent;

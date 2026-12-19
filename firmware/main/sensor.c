@@ -14,7 +14,7 @@
 enum {
     IMU_ADDR = 0x23, REG_VERSION = 0x01, REG_ACCEL = 0x04, REG_GYRO = 0x0a,
     REG_MAG = 0x10, REG_QUAT = 0x16, REG_EULER = 0x26, REG_ALGORITHM = 0x61,
-    ALGORITHM_SIX_AXIS = 0x06, TIMEOUT_MS = 20,
+    ALGORITHM_SIX_AXIS = 0x06, TIMEOUT_MS = 20, IO_FAILURE_LIMIT = 3,
     RETRY_US = 1000000, SETTLE_US = 1000000, WRITE_GUARD_US = 5000000,
 };
 
@@ -23,6 +23,8 @@ static i2c_master_dev_handle_t imu;
 static enum { ERROR_STATE, MISSING, READY } state = ERROR_STATE;
 static enum { MODE_WAIT, MODE_SETTLING, MODE_SENT, MODE_FAILED } mode = MODE_WAIT;
 static bool attempted;
+static bool rebuild_pending;
+static unsigned auto_rebuilds;
 static unsigned io_failures;
 static int64_t retry_us;
 static int64_t next_write_us;
@@ -47,9 +49,17 @@ bool sensor_attempted(void)
     return attempted;
 }
 
-esp_err_t sensor_init(void)
+static void retry_bus(esp_err_t err, int64_t delay_us)
 {
-    if (imu) return ESP_OK;
+    last_error = err;
+    state = ERROR_STATE;
+    mode = MODE_WAIT;
+    rebuild_pending = true;
+    retry_us = esp_timer_get_time() + delay_us;
+}
+
+static esp_err_t attach_bus(void)
+{
     if (CONFIG_MOTION_SDA == CONFIG_MOTION_SCL) return ESP_ERR_INVALID_ARG;
     const i2c_master_bus_config_t cfg = {
         .i2c_port = I2C_NUM_0,
@@ -59,6 +69,7 @@ esp_err_t sensor_init(void)
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
     };
+    stage = "attach";
     esp_err_t err = i2c_new_master_bus(&cfg, &bus);
     if (err != ESP_OK) return err;
     const i2c_device_config_t dev = {
@@ -67,32 +78,35 @@ esp_err_t sensor_init(void)
         .scl_speed_hz = 100000,
     };
     err = i2c_master_bus_add_device(bus, &dev, &imu);
-    if (err != ESP_OK) {
-        i2c_del_master_bus(bus);
-        bus = NULL;
-        return err;
-    }
+    if (err != ESP_OK) return err; // Keep the bus handle for teardown on retry.
     state = MISSING;
     mode = MODE_WAIT;
+    rebuild_pending = false;
     io_failures = 0;
     retry_us = 0;
     return ESP_OK;
 }
 
-esp_err_t sensor_recover(int *sda_high, int *scl_high)
+esp_err_t sensor_init(void)
+{
+    if (bus) return imu ? ESP_OK : last_error;
+    esp_err_t err = attach_bus();
+    if (err != ESP_OK) retry_bus(err, RETRY_US);
+    return err;
+}
+
+static esp_err_t rebuild_bus(int *sda_high, int *scl_high)
 {
     // No concurrent I2C users. A held-low wire may prevent a controller reset,
     // so still detach it and check the passive line state afterwards.
     if (bus) {
+        stage = "detach";
         (void)i2c_master_bus_reset(bus);
         if (imu) {
             esp_err_t e = i2c_master_bus_rm_device(imu);
             if (e != ESP_OK) return e;
             imu = NULL;
         }
-        state = ERROR_STATE;
-        mode = MODE_WAIT;
-        stage = "detach";
         esp_err_t e = i2c_del_master_bus(bus);
         if (e != ESP_OK) return e;
         bus = NULL;
@@ -102,8 +116,11 @@ esp_err_t sensor_recover(int *sda_high, int *scl_high)
         .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE,
     };
+    stage = "release";
     esp_err_t pins = gpio_config(&released);
-    if (pins == ESP_OK) {
+    if (pins != ESP_OK) return pins;
+    // Only the explicit USB diagnostic needs 16 line-level measurements.
+    if (sda_high && scl_high) {
         *sda_high = *scl_high = 0;
         for (int i=0; i<16; ++i) {
             vTaskDelay(pdMS_TO_TICKS(2));
@@ -111,9 +128,14 @@ esp_err_t sensor_recover(int *sda_high, int *scl_high)
             *scl_high += gpio_get_level(CONFIG_MOTION_SCL);
         }
     }
-    stage = "init";
-    last_error = sensor_init();
-    return last_error == ESP_OK ? pins : last_error;
+    return attach_bus();
+}
+
+esp_err_t sensor_recover(int *sda_high, int *scl_high)
+{
+    last_error = rebuild_bus(sda_high, scl_high);
+    if (last_error != ESP_OK) retry_bus(last_error, RETRY_US);
+    return last_error;
 }
 
 static bool read_reg(uint8_t reg, void *dst, size_t len)
@@ -128,9 +150,9 @@ static bool read_reg(uint8_t reg, void *dst, size_t len)
 
 void sensor_diagnostics(char *out, size_t capacity)
 {
-    int used = snprintf(out, capacity, "stage=%s reg=%02x err=%d", stage,
-                        (unsigned)last_reg, (int)last_error);
-    if (!imu || used < 0 || (size_t)used >= capacity || mode == MODE_SETTLING) return;
+    int used = snprintf(out, capacity, "stage=%s reg=%02x err=%d auto=%u", stage,
+                        (unsigned)last_reg, (int)last_error, auto_rebuilds);
+    if (!imu || rebuild_pending || used < 0 || (size_t)used >= capacity || mode == MODE_SETTLING) return;
     if (state == READY) {
         used += snprintf(out+used, capacity-used, " cached=1");
     } else {
@@ -219,18 +241,33 @@ static bool configure_fusion(void)
 bool sensor_poll(uint8_t out[32])
 {
     attempted = false;
-    if (!imu || !out) return false;
+    if (!out || esp_timer_get_time() < retry_us) return false;
+    // Run only in the serialized sampler. Never reset the board, subscriptions
+    // or sample clock. A failed reattach can leave either handle absent.
+    if (rebuild_pending) {
+        ++auto_rebuilds;
+        if (sensor_recover(NULL, NULL) != ESP_OK) {
+            attempted = true;
+            return false;
+        }
+    }
+    if (!imu) return false;
     if (state != READY) {
-        if (esp_timer_get_time() < retry_us) return false;
         // The IDF probe treats a disconnected module as a normal NACK.
         stage = "probe";
         last_reg = 0;
         esp_err_t err = last_error = i2c_master_probe(bus, IMU_ADDR, TIMEOUT_MS);
         if (err != ESP_OK) {
             attempted = true;
-            state = err == ESP_ERR_NOT_FOUND ? MISSING : ERROR_STATE;
-            mode = MODE_WAIT;
-            retry_us = esp_timer_get_time() + RETRY_US;
+            // An absent module can stay unplugged for hours. A plain NACK on
+            // a fresh bus only needs another probe, not repeated allocations.
+            if (err == ESP_ERR_NOT_FOUND && mode != MODE_SETTLING) {
+                state = MISSING;
+                mode = MODE_WAIT;
+                retry_us = esp_timer_get_time() + RETRY_US;
+            } else {
+                retry_bus(err, RETRY_US);
+            }
             return false;
         }
         if (mode == MODE_WAIT || mode == MODE_FAILED) {
@@ -243,8 +280,9 @@ bool sensor_poll(uint8_t out[32])
                 attempted = true;
                 state = ERROR_STATE;
                 mode = MODE_FAILED;
+                rebuild_pending = last_error != ESP_OK;
                 retry_us = esp_timer_get_time() + RETRY_US;
-                if (retry_us < next_write_us) retry_us = next_write_us;
+                if (!rebuild_pending && retry_us < next_write_us) retry_us = next_write_us;
             }
             return false;
         }
@@ -258,13 +296,11 @@ bool sensor_poll(uint8_t out[32])
         // repeated transport failures warrant re-probing and reconfiguration.
         if (last_error == ESP_OK) io_failures = 0;
         else ++io_failures;
-        if (io_failures < 3) {
+        if (io_failures < IO_FAILURE_LIMIT) {
             state = READY;
             return false;
         }
-        state = ERROR_STATE;
-        mode = MODE_WAIT;
-        retry_us = esp_timer_get_time() + RETRY_US;
+        retry_bus(last_error, 0);
         return false;
     }
     memcpy(out, sample, sizeof(sample));

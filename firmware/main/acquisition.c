@@ -81,7 +81,9 @@ esp_err_t acquisition_start(TaskHandle_t ble_sender)
     if (!bus_lock) return ESP_ERR_NO_MEM;
     esp_err_t err = sensor_init();
     publish(NULL);
-    if (err != ESP_OK) return err;
+    // A transient driver failure is recoverable in sensor_poll. Start the
+    // sampler and both transports even if the IMU is unavailable at boot.
+    if (err == ESP_ERR_INVALID_ARG) return err;
     const esp_timer_create_args_t alarm = {
         .callback = wake_sampler, .name = "imu_slot", .dispatch_method = ESP_TIMER_TASK
     };

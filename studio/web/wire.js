@@ -15,8 +15,9 @@ class DeviceLink {
       this.port=await navigator.serial.requestPort({filters:[{usbVendorId:0x303a,usbProductId:0x1001}]});
       await this.port.open({baudRate:115200,bufferSize:8192});
       this.writer=this.port.writable.getWriter();
-      this.reader=this.port.readable.getReader();
-      this.readLoop();
+      const stream=this.port.readable;
+      this.reader=stream.getReader();
+      this.readLoop(stream);
     }else{
       if(!navigator.bluetooth) throw Error('当前浏览器未提供 Web Bluetooth，请用 Chrome 或 Edge 并开启蓝牙');
       const uuid=n=>'70f9000'+n+'-7b93-4e9c-a237-61ff9833ab10';
@@ -41,17 +42,32 @@ class DeviceLink {
     this.info={version,status,sda,scl,slot,ble:ble==='1'};
     return this.info;
   }
-  async readLoop(){
+  async readLoop(stream){
     try {
       for(;;){
-        const {done,value}=await this.reader.read();
+        let packet;
+        try {packet=await this.reader.read()}
+        catch(e){
+          // Web Serial may replace a failed stream after a nonfatal overrun.
+          // Keep the same port, writer, subscription and recording.
+          if(this.closed)return;
+          const next=this.port.readable;
+          if(!next||next===stream)throw e;
+          this.reader.releaseLock();
+          this.reader=null;
+          this.partial='';this.decoder=new TextDecoder();
+          this.onReject?.('malformed');
+          stream=next;this.reader=stream.getReader();
+          continue;
+        }
+        const {done,value}=packet;
         if(done) break;
         this.feed(value);
       }
     } catch(e) {
       if(!this.closed) console.warn('USB 流已中断',e.message);
     } finally {
-      this.reader.releaseLock();
+      this.reader?.releaseLock();
       this.reader=null;
       this.lost();
     }

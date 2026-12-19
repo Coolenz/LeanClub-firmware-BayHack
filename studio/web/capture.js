@@ -71,16 +71,17 @@ async function historyList(){
 }
 function frame(f,line){
   if(!f.us && f.us!==0) return;
+  if(run&&!run.end&&!run.stats.push(f))return;
   last=performance.now();
   trace.push(f);
   if(trace.length>300) trace.shift();
   if(!run||run.end) return;
   run.lines.push(line);
-  run.stats.push(f);
   run.first??=f.us;
   run.ms=(f.us-run.first)/1000;
   if(run.lines.length>=50) flush();
 }
+const rejected=s=>s.crc+s.malformed+s.duplicates+s.outOfOrder;
 async function connect(type){
   message='';last=-Infinity;trace=[];
   const dev=new DeviceLink(frame,s=>{if(s!=='ready') last=-Infinity},()=>{
@@ -126,7 +127,7 @@ async function flush(){
   const s=run.stats.stats;
   // Retain the exact batch until acknowledged, including its end marker.
   const batch=run.pending??={...run.meta,offset:run.offset,lines:run.lines.slice(0,500),
-    rejected:s.crc+s.malformed,end:run.lines.length<=500?run.end:''};
+    rejected:rejected(s),end:run.lines.length<=500?run.end:''};
   try{
     const res=await fetch('/batch',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(batch),signal:AbortSignal.timeout(5000)});
@@ -144,7 +145,7 @@ async function flush(){
 }
 function update(){
   const live=fresh(), s=run?.stats.stats;
-  $('status').textContent=!link?'手表未连接':!ready?'连接中…':(link.type==='ble'?'蓝牙':'USB')+(live?'已连接':' · 等待数据');
+  $('status').textContent=!link?'手表未连接':!ready?'连接中…':(link.type==='ble'?'蓝牙':'USB')+'已连接'+(live?'':' · 等待 IMU');
   $('status').className=live?'live':'';
   $('ble').hidden=$('usb').hidden=!!link;
   $('disconnect').hidden=!ready;
@@ -155,10 +156,11 @@ function update(){
   $('phase').textContent=run?'已写入 '+run.offset+' 帧':live?'实时预览':'准备采集';
   const t=Math.floor((run?.ms||0)/100), pad=n=>String(n).padStart(2,'0');
   $('timer').innerHTML=pad(Math.floor(t/600))+':'+pad(Math.floor(t/10)%60)+'<span>.'+t%10+'</span>';
-  const warning=run?.error||(!storage?'正在连接本机存储服务':ready&&!live?'未收到新帧，请检查手表':'');
+  const warning=run?.error||(!storage?'正在连接本机存储服务':ready&&!live?
+    (run&&!run.end?'本组仍在录制，IMU 恢复后自动续采':'等待 IMU 有效数据，无需重新连接'):'');
   $('hint').className=warning?'warn':'';
   $('hint').textContent=warning||(run?'采集中请保持此页打开':message||(!link?'请连接手表':!$('wrist').value?'请选择佩戴位置':'准备就绪，点击开始采集'));
-  $('quality').textContent=(run?run.offset+run.lines.length:0)+' 帧 · 缺失 '+(s?.missing||0)+' · 拒收 '+(s?s.crc+s.malformed:0);
+  $('quality').textContent=(run?run.offset+run.lines.length:0)+' 帧 · 缺失 '+(s?.missing||0)+' · 拒收 '+(s?rejected(s):0);
   plot(live);
 }
 const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');

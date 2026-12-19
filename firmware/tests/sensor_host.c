@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
+#include "telemetry.h"
 
 typedef int esp_err_t;
 typedef void *i2c_master_bus_handle_t, *i2c_master_dev_handle_t;
@@ -17,16 +18,34 @@ enum {ESP_OK=0, ESP_ERR_INVALID_ARG, ESP_ERR_NOT_FOUND, ESP_ERR_TIMEOUT, I2C_NUM
       CONFIG_MOTION_SDA=17, CONFIG_MOTION_SCL=16, I2C_CLK_SRC_DEFAULT=0, I2C_ADDR_BIT_LEN_7=7};
 static int64_t now;
 static int calls,probes,exists,fail_reg,writes,fail_write,bus_timeout;
+static int resets, fail_new, fail_add, fail_remove, fail_delete, fail_gpio;
+static bool attached, created;
 static uint8_t map[64];
 static int64_t esp_timer_get_time(void) { return now; }
-static int i2c_del_master_bus(void *bus) { assert(bus==map); return ESP_OK; }
-#define i2c_master_bus_reset(bus) (assert(bus==map), ESP_OK)
-#define i2c_master_bus_rm_device(imu) (assert(imu==map), ESP_OK)
+static int i2c_del_master_bus(void *bus) {
+    assert(bus==map && created && !attached);
+    if(fail_delete)return ESP_ERR_TIMEOUT;
+    created=false;
+    return ESP_OK;
+}
+static int i2c_master_bus_reset(void *bus) {
+    assert(bus==map && created);
+    resets++;
+    return bus_timeout?ESP_ERR_TIMEOUT:ESP_OK;
+}
+static int i2c_master_bus_rm_device(void *imu) {
+    assert(imu==map && created && attached);
+    if(fail_remove)return ESP_ERR_TIMEOUT;
+    attached=false;
+    return ESP_OK;
+}
 typedef struct { uint64_t pin_bit_mask; int mode,pull_up_en,pull_down_en,intr_type; } gpio_config_t;
 enum { GPIO_MODE_INPUT=1, GPIO_PULLUP_ENABLE=1, GPIO_PULLDOWN_DISABLE=0, GPIO_INTR_DISABLE=0 };
 #define pdMS_TO_TICKS(t) (t)
 #define vTaskDelay(t) (now+=(t)*1000)
 static int gpio_config(const gpio_config_t *pins) {
+    assert(!created && !attached);
+    if(fail_gpio)return ESP_ERR_TIMEOUT;
     assert(pins->pin_bit_mask==((1ULL<<17) | (1ULL<<16)));
     assert(pins->mode==GPIO_MODE_INPUT && pins->pull_up_en==1);
     return ESP_OK;
@@ -34,22 +53,28 @@ static int gpio_config(const gpio_config_t *pins) {
 static int gpio_get_level(int pin) { return pin==CONFIG_MOTION_SDA; }
 static int i2c_new_master_bus(const i2c_master_bus_config_t *cfg, void **bus) {
     assert(cfg->sda_io_num==17 && cfg->scl_io_num==16);
+    assert(!created);
+    if(fail_new)return ESP_ERR_TIMEOUT;
+    created=true;
     *bus=map;
     return ESP_OK;
 }
 static int i2c_master_bus_add_device(void *bus, const i2c_device_config_t *dev,void **imu) {
     assert(bus==map && dev->device_address==0x23 && dev->scl_speed_hz==100000);
+    assert(created && !attached);
+    if(fail_add)return ESP_ERR_TIMEOUT;
+    attached=true;
     *imu=map;
     return ESP_OK;
 }
 static int i2c_master_probe(void *bus,int addr,int timeout) {
     probes++;
-    assert(bus==map && addr==0x23 && timeout>0);
+    assert(bus==map && created && attached && addr==0x23 && timeout>0);
     if(bus_timeout) return ESP_ERR_TIMEOUT;
     return exists?ESP_OK:ESP_ERR_NOT_FOUND;
 }
 static int i2c_master_transmit_receive(void *dev,const uint8_t *reg,size_t n,void *dst,size_t len,int timeout) {
-    assert(dev==map && n==1 && timeout>0 && *reg + len <= 0x32);
+    assert(dev==map && created && attached && n==1 && timeout>0 && *reg + len <= 0x32);
     calls++;
     if(bus_timeout) return ESP_ERR_TIMEOUT;
     if(!exists || *reg==fail_reg) return ESP_ERR_NOT_FOUND;
@@ -64,10 +89,69 @@ static int i2c_master_transmit(void *dev,const uint8_t *bytes,size_t n,int timeo
 }
 #include "sensor.c"
 
+static void check_recovery(void) {
+    motion_clock_t clock={.seq=123};
+    motion_ring_t ring={0};
+    motion_subscribe(&ring,0,MOTION_V2);
+    motion_subscribe(&ring,1,MOTION_V1);
+    now+=6000000;
+    int initial=resets, configured=writes;
+    // Bad payloads, then two isolated I/O losses. No reconfiguration.
+    // Disconnect for 10 seconds and plug back in, without issuing a command.
+    for(int i=0;i<570;i++,now+=20000){
+        motion_sample_t f={.us=now},out;
+        float euler=(i>=2&&i<=10)?NAN:0;
+        memcpy(map+38,&euler,4);
+        fail_reg=(i==1||i==11||i==12)?REG_GYRO:0;
+        exists=i<15||i>=515;
+        bool ok=sensor_poll(f.axes);
+        motion_observe(&clock,&f,ok,sensor_attempted(),0,1000);
+        assert(f.seq==(uint32_t)(123+i));
+        assert(ok==(i==0||i==13||i==14||i>=568));
+        if(ok)motion_enqueue(&ring,&f);
+        assert(resets==initial+(i>=18));
+        assert(writes==configured+(i>=518));
+        for(int link=0;link<2;link++){
+            int version=motion_dequeue(&ring,link,&out);
+            assert(version==(ok?(link?MOTION_V1:MOTION_V2):0));
+            if(ok)assert(out.seq==f.seq && out.us==f.us);
+        }
+    }
+    assert(clock.stats.ok==5 && !strcmp(sensor_status(),"ready"));
+
+    // The first teardown or reattach can itself fail. Keep retrying once
+    // per second, never touch a stale handle or emit a preflight sample.
+    now+=6000000;
+    uint8_t prev[32],buf[32];
+    assert(sensor_poll(buf));
+    memcpy(prev,buf,32);
+    bus_timeout=1;
+    for(int i=0;i<3;i++)assert(!sensor_poll(buf));
+    bus_timeout=0;
+    int *faults[]={&fail_remove,&fail_delete,&fail_gpio,&fail_new,&fail_add};
+    for(unsigned i=0;i<sizeof(faults)/sizeof(*faults);i++){
+        *faults[i]=1;
+        assert(!sensor_poll(buf)&&sensor_attempted());
+        assert(!strcmp(sensor_status(),"error")&&!memcmp(prev,buf,32));
+        *faults[i]=0;
+        now+=999999;
+        assert(!sensor_poll(buf)&&!sensor_attempted());
+        now++;
+    }
+    assert(!sensor_poll(buf)&&!sensor_attempted()&&writes==configured+2);
+    now+=1000000;
+    assert(sensor_poll(buf)&&!strcmp(sensor_status(),"ready"));
+    puts("PASS   automatic I2C rebuild, persistent USB/BLE subscriptions, dropped slots, retry after failed teardown/attach");
+}
+
 int main(void) {
     uint8_t out[32]={0},prev[32]={0};
     char diag[175];
-    assert(sensor_init()==ESP_OK);
+    fail_new=1;
+    assert(sensor_init()==ESP_ERR_TIMEOUT);
+    assert(!sensor_poll(out)&&!sensor_attempted());
+    fail_new=0;
+    now+=1000000;
     for(int i=0;i<50;i++,now+=20000) {
         assert(!sensor_poll(out));
         assert(sensor_attempted()==(i==0));
@@ -97,7 +181,7 @@ int main(void) {
     // The preflight sample is never published. The main task never sleeps.
     now+=1000000;
     assert(!sensor_poll(out) && !sensor_attempted() && writes==1);
-    assert(!memcmp(prev,out,32) && now==5000000 && !strcmp(sensor_mode(),"wait"));
+    assert(!memcmp(prev,out,32) && now==6000000 && !strcmp(sensor_mode(),"wait"));
     int before=calls, probed=probes;
     now+=999999;
     sensor_diagnostics(diag,sizeof(diag));
@@ -182,5 +266,6 @@ int main(void) {
     assert(!sensor_poll(out) && !sensor_attempted() && writes==5);
     now+=1000000;
     assert(sensor_poll(out) && sensor_attempted() && !strcmp(sensor_mode(),"sent"));
+    check_recovery();
     puts("PASS   I2C probe, identity, six-axis setup, settle, failed write, cooldown, reconnect, timeout, 9 raw axes, quaternion, Euler, NaN");
 }

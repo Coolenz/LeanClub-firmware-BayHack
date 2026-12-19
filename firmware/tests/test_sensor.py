@@ -14,5 +14,5 @@ with TemporaryDirectory() as folder:
     binary = tmp/'sensor_test.exe'
     subprocess.run(['gcc','-std=c11','-Wall','-Wextra','-Werror',
                     '-I',tmp,'-I',here.parent/'main',
-                    here/'sensor_host.c','-o',binary,'-lm'],check=True)
+                    here/'sensor_host.c',here.parent/'main'/'telemetry.c','-o',binary,'-lm'],check=True)
     subprocess.run([binary],check=True)

@@ -32,10 +32,20 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
         for i in range(5):
             send([1])
             p.click('#record')
-            send([2,3,*range(5,130)])
+            send([2,3,3,2])
+            if i==0:
+                p.evaluate("link.feed(new TextEncoder().encode('M2 bad\\nS error\\nS missing\\n'))")
+                p.wait_for_timeout(1600)
+                assert p.evaluate("ready && !run.end && !link.closed && run.lines.length+run.offset===2")
+                assert p.is_enabled('#record')
+                assert '等待 IMU' in p.inner_text('#status')
+            send(range(5,130))
             if i==4:p.evaluate('link.lost()')
             else:p.click('#record')
             p.wait_for_function('!run && storage')
+            assert p.evaluate('records[0].missing')==1
+            assert p.evaluate('records[0].rejected')==(3 if i==0 else 2)
+            assert p.evaluate('records[0].irregular')==0
         p.locator('.log form button').first.click()
         p.wait_for_function('records[1].actualReps===8')
         p.locator('.log form input').first.fill('6')
