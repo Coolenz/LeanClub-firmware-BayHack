@@ -164,6 +164,21 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
         p.click('#record')
         p.wait_for_function('!run && storage')
         assert p.evaluate('ready && !link.closed && records[0].frames===2')
+        assert p.locator('#moves button').count()==15
+        for part,move in [('胸部','哑铃飞鸟'),('胸部','器械推胸'),('背部','坐姿划船'),('肩部','器械推肩'),
+                          ('手臂','锤式弯举'),('手臂','绳索下压'),('腿臀','杠铃深蹲'),('腿臀','杠铃硬拉')]:
+            p.select_option('#muscle',part)
+            p.locator('#moves button',has_text=move).click()
+            send([1400])
+            p.click('#record')
+            assert p.is_disabled('#muscle')
+            send(range(1401,1451))
+            p.click('#record')
+            p.wait_for_function('!run && storage')
+            assert p.evaluate('[records[0].exercise,records[0].set,records[0].frames]')==[move,1,50]
+        p.reload()
+        p.wait_for_function('storage')
+        assert p.evaluate('new Set(records.map(r=>r.exercise)).size')>=12
         assert not errors,errors
         browser.close()
     finally:

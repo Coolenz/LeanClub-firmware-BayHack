@@ -29,8 +29,10 @@ h1,h2,p{margin:0}
 h2{font-size:18px}
 h1{font-size:24px}
 small,label,#hint,footer{color:#576b84;font-size:14px}
-#moves{margin:20px 0 26px;display:grid;gap:8px}
-#moves button{padding:14px;border-color:transparent;text-align:left;font-size:17px}
+#muscle{margin-top:14px}
+#moves{margin:10px 0 18px;display:grid;gap:4px;max-height:380px;overflow-y:auto;overscroll-behavior:contain}
+#moves strong{grid-column:1/-1;font-size:13px;color:#576b84;padding:7px 8px 2px}
+#moves button{padding:9px;border-color:transparent;text-align:left;font-size:17px}
 #moves .selected{color:#174ecb;background:#eef4ff;border-color:#acc6ff}
 .track{display:flex;gap:5px;margin-top:11px}
 i{height:5px;border-radius:3px;background:#dee6f1;flex:1}
@@ -72,7 +74,7 @@ canvas{display:block;width:100%;height:125px;margin:14px 0}
 footer{margin-top:16px}
 @media(max-width:760px){
 main{display:block;margin:12px auto}section,aside{padding:16px;margin-bottom:12px}
-#moves{grid-template-columns:1fr 1fr;margin:8px 0;gap:3px}
+#moves{max-height:210px;grid-template-columns:repeat(2,minmax(0,1fr));margin:8px 0;gap:3px}
 #moves button{padding:9px;font-size:15px}
 nav{gap:7px}nav>span:first-of-type{display:none}
 #status{width:calc(100% - 180px);text-align:right}
@@ -86,6 +88,7 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 <main>
 <aside>
 <div class="row"><h2>训练动作</h2><small>每项 4 组 × 8 次</small></div>
+<select id="muscle" aria-label="按训练部位筛选"><option value="">全部动作</option></select>
 <div id="moves"></div>
 <div class="settings"><div><label for="wrist">佩戴位置</label><select id="wrist"><option value="">选择手腕</option><option>左腕</option><option>右腕</option></select></div>
 <div><label for="note">本组备注（选填）</label><input id="note" maxlength="150" placeholder="如 40 kg"></div></div>
@@ -111,5 +114,5 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 </section>
 <section id="history"><div class="row"><h2>采集记录</h2><small>本机保存 · studio/recordings/wrist/</small></div><p id="totals" style="margin:12px 0;color:#245de4"></p><div id="logs"></div></section>
 </main>
-<script src="motion.js"></script><script src="wrist_live.js"></script><script src="wire.js"></script><script src="capture.js"></script>
+<script src="motion.js"></script><script src="wrist_live.js"></script><script src="wire.js"></script><script src="wrist_moves.js"></script><script src="capture.js"></script>
 </html>

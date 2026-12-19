@@ -3,8 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {Worker}=require('node:worker_threads');
 const Motion = require('../web/motion');
-const exercises = ['卧推','高位下拉','二头弯举','俯身划船','哑铃推肩','哑铃侧平举','Y字侧平举'];
-const assets = ['capture.html','capture.js','mark.svg','motion.js','wrist_live.js','wire.js'];
+const exercises = Object.values(require('../web/wrist_moves')).flat();
+const assets = ['capture.html','wrist_moves.js','capture.js','mark.svg','motion.js','wrist_live.js','wire.js'];
 
 function analyzeInWorker(script,workerData){
   return new Promise((resolve,reject)=>{

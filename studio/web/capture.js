@@ -1,26 +1,47 @@
 const $=id=>document.getElementById(id);
-const moves=['卧推','高位下拉','二头弯举','俯身划船','哑铃推肩','哑铃侧平举','Y字侧平举'];
+const moves=Object.values(wristGroups).flat();
 let exercise=moves[0], records=[], link, ready=false, last=-Infinity, trace=[], run, message='', storage=false;
 let lastDuration=0;
 const colors=['#63d7ff','#ffbe73','#77e3ba'];
 $('wrist').value=localStorage.wrist||'';
 $('wrist').onchange=()=>localStorage.wrist=$('wrist').value;
-function summary(){
-  $('moves').replaceChildren();
-  for(const move of moves){
-    const group=records.filter(r=>r.exercise===move);
-    const count=group.filter(r=>r.end==='saved').length;
-    const b=document.createElement('button');
-    b.innerHTML='<div class="row">'+move+'<small>'+count+' / 4</small></div><div class="track">'+
-      [0,1,2,3].map(i=>'<i class="'+(i<count?'done':'')+'"></i>').join('')+'</div>';
-    if(move===exercise){
-      b.className='selected';
-      $('title').textContent=move+' · 第 '+(run?.set||1+Math.max(0,...group.map(r=>r.set)))+' 组';
-    }
-    b.disabled=!!run;
-    b.onclick=()=>{exercise=move;message='';$('note').value='';summary()};
-    $('moves').append(b);
+for(const [name,items] of Object.entries(wristGroups)){
+  $('muscle').add(new Option(name+' · '+items.length+' 项',name));
+}
+$('muscle').onchange=()=>{
+  const items=wristGroups[$('muscle').value]||moves;
+  if(!items.includes(exercise)){
+    exercise=items[0];message='';$('note').value='';
   }
+  summary();
+  const selected=$('moves').querySelector('.selected');
+  $('moves').scrollTop=selected.offsetTop-$('moves').firstElementChild.offsetTop-30;
+};
+function summary(){
+  const scroll=$('moves').scrollTop;
+  $('muscle').disabled=!!run;
+  $('moves').replaceChildren();
+  for(const [name,items] of Object.entries(wristGroups)){
+    if($('muscle').value && $('muscle').value!==name)continue;
+    const heading=document.createElement('strong');
+    heading.textContent=name;
+    $('moves').append(heading);
+    for(const move of items){
+      const group=records.filter(r=>r.exercise===move);
+      const count=group.filter(r=>r.end==='saved').length;
+      const b=document.createElement('button');
+      b.innerHTML='<div class="row">'+move+'<small>'+count+' / 4</small></div><div class="track">'+
+        [0,1,2,3].map(i=>'<i class="'+(i<count?'done':'')+'"></i>').join('')+'</div>';
+      if(move===exercise){
+        b.className='selected';
+        $('title').textContent=move+' · 第 '+(run?.set||1+Math.max(0,...group.map(r=>r.set)))+' 组';
+      }
+      b.disabled=!!run;
+      b.onclick=()=>{exercise=move;message='';$('note').value='';summary()};
+      $('moves').append(b);
+    }
+  }
+  $('moves').scrollTop=scroll;
   $('note').disabled=$('wrist').disabled=!!run;
   const saved=records.filter(r=>r.end==='saved');
   const confirmed=saved.filter(r=>r.actualReps!=null);
