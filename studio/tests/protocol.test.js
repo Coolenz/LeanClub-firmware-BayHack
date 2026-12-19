@@ -445,3 +445,24 @@ test('rejects truncated, wrong chip, wrong project and oversized firmware before
   }
   assert.deepEqual(state.commands,['INFO']);
 });
+
+for (const hz of [50,100]) test('vertical glitches and sustained lifts at '+hz+' Hz',()=>{
+  const q=[Math.SQRT1_2,0,Math.SQRT1_2,0];
+  const tracker=new Motion.Tracker();
+  let i=0;
+  function sample(z){
+    const a=Motion.rotate(q,[0,0,z],true);
+    const frame=tracker.push({q,a,g:[0,0,.7],seq:i,us:i++*1e6/hz,hz});
+    assert.deepEqual(frame.a,a);
+    return frame.p[2];
+  }
+  for(let j=0;j<hz;j++)sample(.994);
+  for(const bad of [0,.25,.93]){
+    sample(bad);
+    for(let j=0;j<hz;j++)assert.ok(Math.abs(sample(.994))<1e-6);
+  }
+  for(let j=0;j<hz/4;j++)sample(1.15);
+  assert.ok(sample(1.15)>.025);
+  tracker.reset();
+  assert.equal(sample(.25),0);
+});

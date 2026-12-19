@@ -72,12 +72,38 @@ const Motion = (() => {
     }
   }
 
+  // A valid packet CRC cannot detect a partial sensor register read.
+  // After quiet samples, wait one sample for a vertical impulse to persist.
+  // Compare in world coordinates so mounting angle does not matter.
+  class VerticalGuard {
+    constructor(){this.quiet=0;this.pending=null}
+    push(f,reset){
+      const z=rotate(f.q,f.a)[2], speed=norm(f.g);
+      if(reset){this.quiet=0;this.pending=null;this.z=undefined}
+      const delta=z-this.z;
+      // Gross discontinuities (including zeroed axes) need less history.
+      const gross=speed<8 && Math.abs(delta)>.38;
+      // Small impulses during rotation can be the start of a real lift.
+      const threshold=speed<.3 ? .022 : .05;
+      const subtle=this.quiet>=3 && speed<1.5 && Math.abs(delta)>threshold;
+      if((gross || subtle) &&
+         (!this.pending || (this.pending.count<2 &&
+           (delta*this.pending.delta<0 || Math.abs(delta-this.pending.delta)>.12)))){
+        this.pending={delta,count:(this.pending?.count||0)+1};
+        return this.last;
+      }
+      this.pending=null;
+      this.quiet=speed<1.5 && Math.abs(z-1)<.035 && Math.abs(delta)<.012 ? this.quiet+1 : 0;
+      this.z=z;this.last=f.a;
+      return f.a;
+    }
+  }
   // Start on frame one. Estimate gravity in the background when stationary.
   class Tracker {
     constructor(){this.reset()}
     reset(){
       this.bias=v3(); this.p=v3(); this.v=v3(); this.still=0;
-      this.ready=false; this.prev=null; this.time=0;
+      this.ready=false; this.prev=null; this.time=0; this.guard=new VerticalGuard();
     }
     push(f){
       const diff=this.prev?elapsed(f,this.prev):0;
@@ -89,7 +115,7 @@ const Motion = (() => {
       if(!this.prev) this.startUs=f.us;
       this.time=f.us===undefined?this.time+diff:(f.us-this.startUs)/1000;
       this.prev=f;
-      const a=rotate(f.q,f.a);
+      const a=rotate(f.q,this.guard.push(f,interrupted));
       const still=norm(f.g)<3 && Math.abs(norm(a)-1)<.035;
       if(!this.ready){
         this.bias=still?a.slice():[0,0,1];
@@ -170,6 +196,6 @@ const Motion = (() => {
     return [[header,...meta.map(k=>fields[k])].join(','),
       ...frames.map(f=>[f.t,...Object.keys(keys).flatMap(k=>f[k].map(x=>x.toFixed(6))),...meta.map(k=>f[k])].join(','))].join('\r\n');
   }
-  return {Tracker,Integrity,elapsed,rotate,decode,validate,demo,csv};
+  return {Tracker,VerticalGuard,Integrity,elapsed,rotate,decode,validate,demo,csv};
 })();
 if(typeof module!=='undefined') module.exports=Motion;
