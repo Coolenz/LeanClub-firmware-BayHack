@@ -206,9 +206,12 @@ static bool read_sample(uint8_t sample[32])
 {
     // The module and ESP32-S3 both use little-endian IEEE-754 floats.
     float q[4], rpy[3];
-    if (!read_reg(REG_ACCEL, sample, 6) || !read_reg(REG_GYRO, sample + 6, 6) ||
-        !read_reg(REG_MAG, sample + 12, 6) || !read_reg(REG_QUAT, q, sizeof(q)) ||
-        !read_reg(REG_EULER, rpy, sizeof(rpy))) {
+    // Ascending reads of adjacent blocks often return a zero first byte
+    // on this module (GX, quaternion and roll). Read higher addresses first,
+    // keeping both the byte order within each block and the packet layout.
+    if (!read_reg(REG_EULER, rpy, sizeof(rpy)) || !read_reg(REG_QUAT, q, sizeof(q)) ||
+        !read_reg(REG_MAG, sample + 12, 6) || !read_reg(REG_GYRO, sample + 6, 6) ||
+        !read_reg(REG_ACCEL, sample, 6)) {
         return false;
     }
 

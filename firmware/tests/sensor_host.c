@@ -20,6 +20,9 @@ static int64_t now,last_write;
 static int calls,probes,exists,fail_reg,writes,fail_write,bus_timeout;
 static int resets, fail_new, fail_add, fail_remove, fail_delete, fail_gpio;
 static bool attached, created;
+static bool corrupt_adjacent;
+static size_t next_address;
+static int adjacent_reads;
 static uint8_t map[64];
 static int64_t esp_timer_get_time(void) { return now; }
 static int i2c_del_master_bus(void *bus) {
@@ -81,6 +84,13 @@ static int i2c_master_transmit_receive(void *dev,const uint8_t *reg,size_t n,voi
     if(!exists) return ESP_ERR_NOT_FOUND;
     if(*reg==fail_reg) return ESP_ERR_INVALID_STATE;
     memcpy(dst,map+*reg,len);
+    if(corrupt_adjacent) {
+        if(*reg==next_address) {
+            ((uint8_t *)dst)[0]=0;
+            adjacent_reads++;
+        }
+        next_address=*reg+len;
+    }
     return ESP_OK;
 }
 static int i2c_master_transmit(void *dev,const uint8_t *bytes,size_t n,int timeout) {
@@ -213,9 +223,51 @@ static void check_startup(void) {
     puts("PASS   identity, preflight, 40 ms retries, 1 s settle, failed write guard, manual recovery, attitude and raw axes");
 }
 
+static void check_cached_block(const char *diag, unsigned reg, unsigned len) {
+    char expected[5+2*16];
+    assert(len<=16);
+    snprintf(expected,sizeof(expected)," %02x:",reg);
+    for(unsigned i=0;i<len;i++)
+        snprintf(expected+4+2*i,3,"%02x",(unsigned)map[reg+i]);
+    assert(strstr(diag,expected));
+}
+
+static void check_read_order(void) {
+    uint8_t saved[sizeof(map)];
+    memcpy(saved,map,sizeof(map));
+    corrupt_adjacent=true;
+    // Keep the simulated address pointer across frame boundaries. Sweep every
+    // possible GX low byte, including zero with and without a nonzero high byte.
+    for(int i=0;i<=256;i++) {
+        int before=calls;
+        map[REG_GYRO]=(uint8_t)i;
+        map[REG_GYRO+1]=(uint8_t)(i>>8);
+        map[REG_QUAT]=(uint8_t)(i+1);
+        map[REG_EULER]=(uint8_t)(i+2);
+        now+=10000;
+        assert(sensor_poll(out) && sensor_attempted());
+        assert(calls==before+5 && !adjacent_reads);
+        assert(!memcmp(out,map+REG_ACCEL,18));
+        // The on-wire attitude is quantized. Check unrounded bytes via DIAG.
+        char diag[218];
+        sensor_diagnostics(diag,sizeof(diag));
+        assert(calls==before+5 && strstr(diag,"cached=1"));
+        check_cached_block(diag,REG_GYRO,6);
+        check_cached_block(diag,REG_QUAT,16);
+        check_cached_block(diag,REG_EULER,12);
+    }
+    corrupt_adjacent=false;
+    memcpy(map,saved,sizeof(map));
+    now+=10000;
+    assert(sensor_poll(out));
+    puts("PASS   five reads per frame, all GX low bytes and raw DIAG attitude across 257 frames");
+}
+
 static void check_jitter(void) {
     int initial=resets, configured=writes;
     unsigned io=diagnostic(" io="), bad=diagnostic(" bad="), losses=0;
+    // Cover partial reads through the final transaction in any block order.
+    const uint8_t regs[]={REG_ACCEL, REG_GYRO, REG_MAG, REG_QUAT, REG_EULER};
     // The first error after a long pause starts its own grace period.
     now+=6000000;
     for(int period=10000;period<=20000;period+=10000) {
@@ -223,8 +275,9 @@ static void check_jitter(void) {
         for(int burst=0;burst<8;burst++) {
             for(int elapsed=0;elapsed<300000;elapsed+=period,now+=period) {
                 bus_timeout=(burst%2);
-                fail_reg=REG_EULER;
-                map[4]++;
+                fail_reg=regs[losses%sizeof(regs)];
+                map[REG_ACCEL]++;
+                map[REG_GYRO]++;
                 no_sample(true);
                 ready();
                 losses++;
@@ -428,6 +481,7 @@ static void check_setup_timeout(void) {
 
 int main(void) {
     check_startup();
+    check_read_order();
     check_jitter();
     check_pause();
     check_stalled_data(false);
