@@ -1,5 +1,14 @@
 # LeanClub Lab
 
+## [V2.0](https://github.com/Coolenz/LeanClub-firmware-BayHack/tree/V2.0) · 效果获认可的基准版本
+
+2026-12-19，用户反馈「现在这个效果很不错」。保留这版作为后续采集和轨迹解算的对照。项目标签为 `V2.0`，代码沿用 [`6acf70b`](https://github.com/Coolenz/LeanClub-firmware-BayHack/commit/6acf70b7fe38cb963acb0a81be2e5863b1ee09e4)，固件源码版本为 `1.2.1`。
+
+- [LeanClub Lab](studio/LeanClub%20Lab.html) 保留实时计次、V5 自适应解算与 V6 弯举侧视。复测时用同一份记录 JSON 和相同的解算选项对比。
+- 采集端丢弃坏帧。连续三次 I²C 读取失败时，ESP32 自动重建总线并重新初始化 IMU，录制保持在同一组。详见[技术笔记](studio/IMU技术笔记.md)。
+
+## 项目组成
+
 - [firmware/](firmware/) 包含 ESP32-S3 主工程、安装与升级工具、固件测试。
 - [studio/](studio/) 包含上位机、采集与回放工具、网页测试。实测数据保存在本地 studio/recordings/。
 
