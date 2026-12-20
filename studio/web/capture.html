@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MotionLab · 手腕 IMU 采集</title>
+<title>Trace刻迹——薄肌俱乐部BayHack分部</title>
 <link rel="icon" href="mark.svg">
 <style>
 *{box-sizing:border-box}
@@ -12,7 +12,8 @@ header{background:white;border-bottom:1px solid #dde5ef}
 nav,main{width:min(1100px,94%);margin:auto}
 nav,.row,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 nav{min-height:76px;padding:12px 0}
-nav strong{font:700 22px Arial;letter-spacing:-1px}
+nav strong{font:700 clamp(16px,1.55vw,21px) "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:-.4px}
+@media(max-width:1200px){nav>span:first-of-type{display:none}}
 nav span{color:#5d6c83}
 nav a{color:#205c9a;font-weight:600;text-decoration:none}
 nav a:hover{text-decoration:underline}
@@ -86,7 +87,7 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 }
 .log form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.log input{width:88px}.log form button{color:#245de4}
 </style>
-<header><nav><img src="mark.svg" width="36" alt=""><strong>MotionLab</strong><span>手腕 IMU 采集</span>
+<header><nav><img src="mark.svg" width="36" alt=""><strong>Trace刻迹——薄肌俱乐部BayHack分部</strong><span>手腕 IMU 采集</span>
 <button id="analysisTab" aria-expanded="false">动作分析</button>
 <a id="trainingLink" href="/train/" target="_blank" rel="noopener">手环训练</a>
 <span id="status">手表未连接</span><button id="ble">连接蓝牙</button><button id="usb">连接 USB</button><button hidden id="disconnect">断开连接</button></nav></header>

@@ -15,6 +15,9 @@ const assets = new Map([
 ]);
 // The body mesh and skeleton are passive assets. No animation or sample
 // capture is served. Only the current raw recording drives the rig.
+const portableAssets=path.resolve(__dirname,'../../assets');
+const modelRoot=fs.existsSync(path.join(portableAssets,'model_studio/export/athletic_male.glb'))
+  ?portableAssets:path.resolve(__dirname,'../../../bay-hack');
 const bodyFiles=/^(?:simulation\/viewer\/vendor\/three\.(?:core|module)\.js|model_studio\/(?:viewer\/(?:rig|vendor\/loaders\/GLTFLoader|vendor\/utils\/(?:BufferGeometryUtils|SkeletonUtils))\.js|metadata\/(?:morph_drivers|muscle_masks_male)\.json|export\/athletic_male\.glb))$/;
 function serve(res, name) {
   if (name==='train' || '/'+name===entry) {
@@ -22,7 +25,7 @@ function serve(res, name) {
     return true;
   }
   if(name.startsWith('rig/') && bodyFiles.test(name.slice(4))){
-    const file=path.join(__dirname,'../../../bay-hack',name.slice(4));
+    const file=path.join(modelRoot,name.slice(4));
     if(!fs.existsSync(file))return false;
     res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.json')?'application/json':'model/gltf-binary');
     res.setHeader('Cross-Origin-Resource-Policy','same-origin');

@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MotionLab · 动作复核</title>
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Trace刻迹——薄肌俱乐部BayHack分部</title>
 <style>
 *{box-sizing:border-box}body{background:#0b1016;color:#e6eff6;margin:18px auto;padding:0 18px;max-width:1350px;font:14px/1.6 "Microsoft Yahei",sans-serif;font-variant-numeric:tabular-nums}header,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:14px}strong{font-size:20px}b,a{color:#66e4c0}small,footer{color:#9baec2}button,select{background:#1b2837;color:inherit;padding:8px 12px;border:1px solid #324458;border-radius:7px;cursor:pointer}button:hover,select:hover,.on{background:#244642;border-color:#65dbc3}main{display:grid;grid-template-columns:1.05fr 1fr;gap:12px}article,section{background:#121b26;border:1px solid #243140;border-radius:12px;padding:12px;min-width:0}canvas{width:100%;display:block}#film{height:clamp(365px,55vh,670px);background:black;border-radius:7px;margin:8px 0}#plot{height:clamp(365px,55vh,670px);touch-action:none;cursor:grab}#slider{flex:1;min-width:90px;accent-color:#65e4c0}#note{color:#ffbd79;margin:6px 0}em{color:#ffab66;font-style:normal}#stat{margin:9px 0}footer{margin:14px 0}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:6px 10px;border-bottom:1px solid #263448}tr:hover{background:#1a2d39;cursor:pointer}section{overflow:auto;margin-top:12px}video{display:none}@media(max-width:790px){main{grid-template-columns:1fr}table{white-space:nowrap}}
 #moves,#sets{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}#moves button{flex:auto;font-size:15px;padding:10px 9px}#sets button{padding:4px 12px}#sets{align-items:center}#method{margin-left:auto;color:#9bbad3}#line{font-weight:bold}#note:not(:empty){padding:8px 12px;background:#33271c;border-radius:6px}#stat{color:#bed2e4}#film,#plot{height:clamp(320px,48vh,640px)}.active{background:#203747}header{margin-bottom:8px}#pick{max-width:50vw}#phase{margin-left:auto}footer{font-size:13px}#repBar{margin:10px 0}#repBar select{max-width:100%}#check{font-size:13px;color:#aac2da}
@@ -7,7 +7,7 @@
  @media(max-width:550px){body{padding:0 8px;margin:8px auto}#pick{max-width:100%}article{padding:7px}
  #plot{height:410px}#phase{font-size:12px}.bar{gap:6px}button,select{font-size:13px;padding:7px}#slider{min-width:60px}
  #film{height:clamp(210px,58vw,330px)}#film.portrait{height:45svh}#method{margin-left:0}}
- </style><header><strong><b>MotionLab</b>　实测动作复核 <small id="total"></small></strong><div class="bar"><select aria-label="全部记录" id="pick"></select><button id="newer" class="on">分动作解算</button><button id="old">原版 T0</button></div></header>
+ </style><header><strong><b>Trace刻迹——薄肌俱乐部BayHack分部</b>　实测动作复核 <small id="total"></small></strong><div class="bar"><select aria-label="全部记录" id="pick"></select><button id="newer" class="on">分动作解算</button><button id="old">原版 T0</button></div></header>
 <details id="progress" hidden open><summary style="cursor:pointer;color:#a6bed7"></summary><div class="bar" style="margin:7px 0"></div></details>
 <div id="proof"></div><nav id="moves"></nav><div id="sets"></div><div id="note"></div><div id="repBar" class="bar"><select id="repSelect" aria-label="选择单次回放"></select>
 <button id="single">播放这一次</button><span id="check"></span><label id="maskLabel" hidden><input type="checkbox" id="outline" checked>显示局部轮廓</label></div><main><article><div class="bar"><b>● 视觉 <span id="anchor"></span></b><em>● IMU 投影</em><span id="phase"></span></div><video id="vid" muted playsinline></video><canvas id="film"></canvas><div class="bar"><button id="play">播放</button><button id="prev">‹</button><input id="slider" type="range" min="0" step=".001" value="0"><button id="next">›</button><span id="time"></span><select id="rate"><option>1</option><option>0.5</option><option>0.25</option></select>×</div></article>
@@ -18,7 +18,7 @@
 <script src="../recordings/motion_lab/lab.js"></script><script>
 const $=id=>document.getElementById(id),v=$('vid'),F=$('film'),G=$('plot'),sel=$('pick'),green='#61e4bb',orange='#ffab66',gray='#9fb3c9'
 if(typeof DATA==='undefined'||!Object.keys(DATA).length){
- document.body.textContent='尚未导入已配对的 IMU 与视频分析结果。'
+ document.body.textContent='尚未导入已配对的 IMU 与视频分析结果。录制和三维回放可在手环训练页使用。'
 }else{
 let d,D,tuned=true,yaw=.66,tilt=.32,idx=0
 const records=Object.values(DATA).sort((a,b)=>Number(a.group)-Number(b.group))

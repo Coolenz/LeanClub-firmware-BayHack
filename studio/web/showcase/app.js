@@ -6,6 +6,9 @@ import {wave,spatial,posture,profile} from './plot.js';
 const fusion=typeof LeanSolver==='undefined'?null:await import('./attitude.js').catch(()=>null);
 const newObserver=()=>fusion?new fusion.Attitude():null;
 
+// macOS connects through the browser's device chooser with a user gesture.
+// The native serial helper is Windows-only.
+const macDesktop=navigator.userAgentData?.platform==='macOS'||/^Mac/.test(navigator.platform);
 const $=id=>document.getElementById(id);
 const supported=new Set([...$('exercise').options].map(x=>x.value));
 supported.add('器械推胸');
@@ -229,7 +232,7 @@ function render(){
   setText('device',s.connecting?'正在连接…':s.connected?label+' · '+(data?s.hz+' Hz':status):'未连接');
   $('device').className=data?'ready':s.connected?'warn':'';
   for(const id of ['usb','serial','ble']){
-    $(id).hidden=s.connected||s.connecting;
+    $(id).hidden=s.connected||s.connecting||(macDesktop&&id==='serial');
     $(id).disabled=locked;
   }
   $('disconnect').hidden=!s.connected&&!(s.connecting&&s.transport==='local');
@@ -246,7 +249,7 @@ function render(){
     s.recording?[data?'正在录制':'手环数据中断',data?'完成本组后静止约 2 秒，再点「结束并保存」。':'可结束并保存已收到的数据。检查连接和传感器状态。']:
     busy?['正在复核次数','正在用手环记录计算每次动作的轨迹。']:
     s.connecting?['正在识别手环','等待设备回应。']:
-    !s.connected?['先连接你的手环','有线直连点「连接 USB」，也可在 Chrome 或 Edge 中连接蓝牙。']:
+    !s.connected?['先连接你的手环',macDesktop?'用 Chrome 点「连接 USB」，选择手环串口。也可以连接蓝牙。':'有线直连点「连接 USB」，也可在 Chrome 或 Edge 中连接蓝牙。']:
     !data?['设备已连接，'+status,'请检查传感器连接。收到有效数据之前无法录制。']:
     !$('wrist').value?['选择实际佩戴位置','请按佩戴的身体一侧选择，位置错误会影响结果。']:
     ['准备好后点击开始','录制开始后先静止约 2 秒，再做一组完整动作。'];
@@ -376,7 +379,7 @@ function render(){
     $('playAll').disabled=scan.reps.length<2;
   }
 }
-for(const [id,type] of [['usb','local'],['serial','usb'],['ble','ble']]){
+for(const [id,type] of [['usb',macDesktop?'usb':'local'],['serial','usb'],['ble','ble']]){
   $(id).onclick=invoke(async()=>{
     preview=[];previous=null;resetObserver();
     await recorder.connect(type);

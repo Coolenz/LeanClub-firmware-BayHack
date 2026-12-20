@@ -1,9 +1,11 @@
 *{box-sizing:border-box}
 :root{--bg:#0a1320;--panel:#101e30;--line:#293e56;--dim:#a7bbd2;--text:#f0f6fc;--mint:#65ecd7;--iris:#c2abff;--gold:#ffc67c;color-scheme:dark}
-body{margin:0 auto;max-width:1640px;min-width:1024px;padding:0 clamp(18px,3vw,54px) 24px;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;color:var(--text);background:var(--bg)}
+body{margin:0 auto;max-width:1640px;min-width:1024px;padding:0 clamp(18px,3vw,54px) 24px;font:15px/1.5 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;color:var(--text);background:var(--bg)}
 [hidden]{display:none!important}
 header,nav,h1,.setup,.connection,.bar,.library,.totals{display:flex;align-items:center;gap:12px}
-header{height:68px;gap:30px}h1{font-size:24px;letter-spacing:-1px}h1 span{font-size:16px;letter-spacing:0;font-weight:500}
+header{height:68px;gap:30px}h1{font-size:clamp(18px,1.65vw,24px);letter-spacing:-.6px;white-space:nowrap}
+.brandTitle{font-weight:700}.brandTitle span{font-size:.77em;letter-spacing:0;font-weight:550}
+@media(max-width:1150px){header h1{gap:7px}header h1 img{width:28px}header nav{gap:12px}}
 nav{gap:20px}a{color:var(--mint);text-decoration:none}nav a{color:var(--dim);font-size:14px}a:hover{text-decoration:underline}
 h1,h2,h3,p{margin:0}h2{font-size:17px;font-weight:600}h3{font-size:14px;font-weight:500;color:var(--text)}
 .connection{margin-left:auto}.connection span,.bar,small,.library small{color:var(--dim);font-size:13px}

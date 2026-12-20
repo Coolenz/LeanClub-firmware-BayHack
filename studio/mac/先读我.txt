@@ -1,0 +1,39 @@
+Trace刻迹——薄肌俱乐部BayHack分部
+Mac 桌面端交接说明
+
+一、第一次运行
+
+1. 需要 macOS 13.5 或更高版本、桌面版 Google Chrome 和支持 MotionLab V2 数据的手环。Apple Silicon 和 Intel Mac 使用同一个包。Node.js、Python、NumPy、人体模型都在包内，无需安装 Homebrew 或联网下载算法。
+2. 将 ZIP 完整解压到本机可写的位置，例如个人的“下载”文件夹。保留整个 Trace-BayHack-Mac 目录。
+3. 双击 Start-Trace.command。首次运行会校验并解包适合本机的运行环境。终端显示启动成功后，Chrome 会打开训练页。没有自动打开时，请在 Chrome 访问 http://127.0.0.1:8767/train/
+4. 使用时保留终端窗口。完成一组后先点“结束并保存”，再断开手环。回到终端按 Control + C 停止服务。
+
+这个交接包未经过 Apple 签名和公证。若系统阻止打开，请先向发送方确认文件来源并核对校验值，按 Apple 的说明处理单个程序。不要关闭系统安全保护。
+https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac
+
+如果转发时启动文件丢失了可执行权限，可在终端输入 cd 和一个空格，把解压的文件夹拖进终端，按回车。然后运行
+/bin/bash ./Start-Trace.command
+
+仅检查本机环境和网页资源，不会连接手环或录制
+/bin/bash ./Start-Trace.command --check
+
+二、录一组
+
+1. 用支持数据传输的 USB 线连接手环，点“连接 USB”，在 Chrome 弹窗里选择手环串口，名称通常包含 usbmodem。也可点“连接蓝牙”，允许 Chrome 访问蓝牙并选择手环。浏览器会要求本人选择设备。
+2. 选择动作和实际佩戴侧。引体向上选大臂，其余选手腕。显示有效采样率后，点“开始录制”。先静止约两秒，做完一组再静止约两秒，点“结束并保存”。
+3. 录制时会显示实时人偶、估计轨迹和次数。结束后从已保存的数据独立复核。可以整组连播、慢放、切换单次和查看原始方向。单个传感器无法测到全身，肩肘姿态为估计，实时与复核结果可能有差异。
+4. 历史记录和原始帧保存在本机 studio/recordings/wrist/。重新启动后仍可查看。重新交接时请直接转发收到的原始 ZIP，避免把自己录制的数据一起发出。
+
+三、使用范围与排查
+
+交付范围是桌面手环训练、数采、算法、3D 人偶、复核回放和导出。没有打包个人录像、训练记录、设备标识、密钥或固件。第一次打开没有历史记录，录完一组即可回看。视频对照页需要单独导入同格式的已配对视频分析包。手环训练本身不需要视频。
+
+如果串口不出现，请检查数据线，并关闭其他正在使用手环的网页、串口工具或采集程序。蓝牙连接需要给 Chrome 蓝牙访问权限。浏览器串口说明见 https://developer.chrome.com/docs/capabilities/serial
+如果 8767 端口已被占用，请查看原终端是否还在运行。若提示解包或缺少资源，请将原 ZIP 重新解压到新文件夹，保留旧文件夹里的记录。
+如果无法显示完整人偶，程序会尝试显示简化骨架。请确认 Chrome 的图形加速和 WebGL 可用。
+
+四、供开发同事查阅
+
+启动入口为 Start-Trace.command 和 studio/tools/start_mac.js。前端在 studio/web/showcase/，原始数据接收服务在 studio/tools/wrist.js，分动作复核在 studio/tools/motion_candidates/。assets/ 存放本地三维模型、渲染库及授权说明。
+dependencies.json 记录各架构上游组件版本、下载地址与 SHA-256。Node.js 和 Python 的许可随运行环境解包，NumPy 的许可在 site-packages 下的 dist-info 内。Fusion 的许可证在 studio/web/vendor/fusion/。
+在解压目录内可运行 shasum -a 256 -c SHA256SUMS.txt 检查随包文件。
