@@ -26,6 +26,12 @@ def check(browser):
         replay.click('#old')
         assert 'T0' in replay.inner_text('#method')
         replay.click('#newer')
+        if replay.is_visible('#jumpMask'):
+            replay.click('#jumpMask')
+            wait_video()
+            replay.wait_for_function("document.querySelector('#phase').textContent.includes('视觉已复核')")
+            replay.uncheck('#outline')
+            replay.check('#outline')
         if replay.is_enabled('#single'):
             assert replay.locator('#repSelect option').count() > 0
             assert replay.inner_text('#line')

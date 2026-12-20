@@ -96,7 +96,7 @@ function choose(id){
  $('repSelect').replaceChildren(...reps.map(i=>new Option('第 '+i+' 次'+(d.durations?.[i-1]?' · '+d.durations[i-1].toFixed(2)+' 秒':''),i)))
  $('single').disabled=$('repSelect').disabled=!reps.length
  $('check').textContent=d.reviewed?'逐帧复核 '+d.reviewed+' 帧，保留 '+d.accepted+' 帧，其余留空':''
- $('maskLabel').hidden=!Object.keys(d.outlines||{}).length
+ $('maskLabel').hidden=$('jumpMask').hidden=!Object.keys(d.outlines||{}).length
  $('phase').textContent='正在加载'
  v.src=location.protocol==='file:'?d.src:'/motion-video/'+d.id
  v.onerror=()=>{$('phase').textContent='视频无法加载，请检查本机文件'}
@@ -119,6 +119,14 @@ function draw(t=v.currentTime){
  idx=Math.min(D.length-1,Math.round(t*30));let r=D[idx],k=r[0],j=idx,l=idx
  while(k&&j>0&&D[j-1][0]==k)j--;while(k&&l<D.length-1&&D[l+1][0]==k)l++
  let seg=D.slice(j,idx+1),all=D.slice(j,l+1),o=tuned?7:10,p=tuned?15:17
+ // A large motion can be a valid observation. Break the visual stroke
+ // without changing the measured point, the score or the IMU line.
+ const trace=[]
+ for(const point of seg){
+  const prev=trace.at(-1)
+  if(prev?.[3]!=null && point[3]!=null && Math.hypot(point[3]-prev[3],point[4]-prev[4])>25)trace.push(null)
+  trace.push(point)
+ }
  if(k)$('repSelect').value=k
  const residual=tuned&&k?d.returns?.[k-1]:null
  $('residual').textContent=residual==null?'':'估计起终点距离 '+residual.toFixed(1)+' cm'
@@ -129,8 +137,8 @@ function draw(t=v.currentTime){
  g.drawImage(v,x,y,w-2*x,h-2*y);g.save();g.beginPath();g.rect(x,y,w-2*x,h-2*y);g.clip()
  // Draw the trail in the current reference frame, so camera translation
  // cannot stretch it. The IMU uses only the per-rep starting anchor.
- for(let a of [3,p])path(g,seg.map(b=>{
-  if(b[a]==null||r[1]==null||r[2]==null||b[1]==null)return null
+ for(let a of [3,p])path(g,(a===3?trace:seg).map(b=>{
+  if(b?.[a]==null||r[1]==null||r[2]==null||b[1]==null)return null
   let dx=a===3?0:b[5],dy=a===3?0:b[6]
   return [x+s*(r[1]+b[a]+dx),y+s*(r[2]+b[a+1]+dy)]
  }),a===3?green:orange,a===3?3.5:2)
@@ -163,7 +171,7 @@ function draw(t=v.currentTime){
  }
  let size=.38*Math.min(C,H),rad=Math.max(.0001,...all.map(b=>Math.hypot(...b.slice(o,o+3)))),px=Math.max(10,...all.flatMap(b=>[Math.hypot(b[13],b[14]),Math.hypot(b[p],b[p+1])]))
  panel(0,0,'IMU 3D · '+(tuned?'候选':'T0')+' / '+(k?Math.round(rad*100)+' cm 峰距':'—'),seg.map(b=>b[o]==null?null:rot(b.slice(o,o+3))),size/rad,orange,true)
- panel(0,H,'视觉 · '+(d.anchor||'肩腕')+'位移',seg.map(b=>b[13]==null?null:b.slice(13,15)),size/px,green)
+ panel(0,H,'视觉 · '+(d.anchor||'肩腕')+'位移',trace.map(b=>b?.[13]==null?null:b.slice(13,15)),size/px,green)
  panel(C,H,'IMU · 同比例投影',seg.map(b=>b[p]==null?null:b.slice(p,p+2)),size/px,orange)
  let top=H*2+23;txt(g,'补偿前线加速度  m/s²',8,top)
  for(let [i,c] of ['#f5ad68','#64d9c0','#90aaff'].entries()){
@@ -183,21 +191,28 @@ function startRep(play){
  if(!k||start<0)return
  v.pause()
  stopAt=play?D.findLastIndex(r=>r[0]===k):null
- v.currentTime=start/30
+ v.currentTime=(start+.25)/30
  if(play)v.play().catch(()=>{$('phase').textContent='请点播放重试'})
 }
 $('single').onclick=()=>startRep(true)
 $('repSelect').onchange=()=>startRep(false)
 $('outline').onchange=()=>draw()
+const jump=document.createElement('button')
+jump.id='jumpMask';jump.textContent='下一处轮廓';$('maskLabel').after(jump)
+jump.onclick=()=>{
+ const frames=Object.keys(d.outlines).map(Number)
+ const next=frames.find(i=>i>idx+1&&!d.outlines[i-1])??frames.find(i=>i>idx)??frames[0]
+ v.pause();stopAt=null;$('outline').checked=true;v.currentTime=(next+.25)/30
+}
 sel.onchange=()=>choose(sel.value)
 for(let b of ['newer','old'])$(b).onclick=()=>{tuned=b=='newer';$('newer').classList.toggle('on',tuned);$('old').classList.toggle('on',!tuned);tabs();draw()}
 $('play').onclick=()=>v.paused?v.play():v.pause();v.onplay=()=>$('play').textContent='暂停';v.onpause=()=>{$('play').textContent='播放';stopAt=null}
 $('slider').oninput=e=>{stopAt=null;v.currentTime=+e.target.value};$('rate').onchange=e=>v.playbackRate=+e.target.value
-for(let b of ['prev','next'])$(b).onclick=()=>{v.pause();v.currentTime=Math.max(0,(idx+(b=='prev'?-1:1))/30)}
+for(let b of ['prev','next'])$(b).onclick=()=>{v.pause();v.currentTime=(Math.min(D.length-1,Math.max(0,idx+(b==='prev'?-1:1)))+.25)/30}
 G.onpointerdown=e=>G.setPointerCapture(e.pointerId);G.onpointermove=e=>{if(G.hasPointerCapture(e.pointerId)){yaw+=e.movementX*.012;tilt+=e.movementY*.012;draw()}}
 v.onseeked=()=>draw();window.onresize=()=>draw()
-function playFrame(t){if(stopAt!=null&&Math.round(t*30)>=stopAt){const end=stopAt;stopAt=null;v.pause();v.currentTime=end/30;return}draw(t)}
-function frame(_,m){playFrame(m.mediaTime);v.requestVideoFrameCallback(frame)}
+function playFrame(t){if(stopAt!=null&&Math.round(t*30)>=stopAt){const end=stopAt;stopAt=null;v.pause();v.currentTime=(end+.25)/30;return}draw(t)}
+function frame(_,m){if(!v.paused)playFrame(m.mediaTime);v.requestVideoFrameCallback(frame)}
 if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(frame);else v.ontimeupdate=()=>playFrame(v.currentTime)
 function selectRequested(){
  const request={dumbbell_curl:'二头弯举',dumbbell_lateral_raise:'哑铃侧平举',dumbbell_shoulder_press:'哑铃推肩'}[location.hash.slice(1)]
