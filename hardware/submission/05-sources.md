@@ -8,7 +8,7 @@
 | 器件符号、封装与器件编号 | 嘉立创 EDA 器件库，逐项编号见 [parts.csv](02-circuit/parts.csv) | 工程内含库资源，需按平台和权利人条款核对再分发范围 |
 | 元件接口与参考电路 | [Nordic nRF52 布局指南](https://devzone.nordicsemi.com/guides/hardware-design-test-and-measuring/b/nrf5x/posts/general-pcb-design-guidelines-for-nrf52-series)、[nPM1100 参考设计](https://docs.nordicsemi.com/r/bundle/ps_npm1100/page/chapters/hw_layout/ref_circuitry/doc/frontpage.html)、[ST LSM6DSOX 数据手册](https://www.st.com/resource/en/datasheet/lsm6dsox.pdf) | 仅引出处，未附原厂手册全文 |
 | 采集原型 | 亚博 IMU 模块及其 I²C 示例，ESP32-S3、ESP-IDF。接线和寄存器依据项目 README、固件配置与 sensor.c | 外购模块，驱动参考[亚博资料](https://www.yahboom.net/study/IMU_Sensor/16751)。代码许可随源仓库核对 |
-| 编织手环 STL 和渲染图 | 团队 Gitee 仓库 Belle1Yip/bay-hack，d14bb41 的 4 mm 打印包 | 原包含加工说明，未见独立的公开许可文本。设计者署名及再分发范围待确认 |
+| 编织手环 STL 和渲染图 | 团队提供的 2026-12-20 整体放大 1.5 倍打印包，含分件、合体模型、三张参考图和加工说明。早期 4 mm 版见 Gitee 提交 d14bb41 | 原包未附独立许可文本，设计者署名和再分发许可待确认 |
 | USB-C 盒 | MotionLab 自带 FreeCAD 工程与生成脚本，740e605 | 归属和公开许可由团队确认 |
 
 Wrist I 三维示意依据嘉立创 PCB1 导出的几何数据和 BOM，以 Three.js 渲染。芯片名称用于标识器件，封装细节与高度作了简化。图中未安装电池和磁铁。
