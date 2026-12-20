@@ -1,61 +1,95 @@
+"""Offline wrist curl. Use gravity for reversal candidates and a measured
+vertical excursion to disambiguate the two signs of the principal axis.
+The measured displacement is continuous across stroke boundaries.
+"""
 import numpy as np
 
-def detect(t,R):
-    # Gravity in the device frame. No dependence on yaw or GX.
-    x=R[:,2,:]
-    x=x-x.mean(0)
-    y=x@np.linalg.svd(x,full_matrices=False)[2][0]
-    w=max(1,round(.12/np.median(np.diff(t))))
-    a=np.convolve(np.pad(y,w,mode='edge'),np.ones(2*w+1)/(2*w+1),'valid')
-    lo,hi=np.percentile(a,[6,94])
-    if hi-lo<.35:return np.array([],int),np.array([],int)
-    # Choose sign with sustained cycles, rejecting an isolated setup movement
-    opts=[]
-    for b in ((a-lo)/(hi-lo),(hi-a)/(hi-lo)):
-        ii=np.where((b[1:-1]>=b[:-2])&(b[1:-1]>b[2:])&(b[1:-1]>.73))[0]+1
-        peaks=[]
-        for i in ii:
-            if not peaks or (t[i]-t[peaks[-1]]>.85 and b[peaks[-1]:i].min()<.35):peaks.append(i)
-            elif b[i]>b[peaks[-1]]:peaks[-1]=i
-        if len(peaks)<2:continue
-        dt=np.diff(t[peaks]);T=np.median(dt)
-        groups=np.split(peaks,np.where(dt>1.75*T)[0]+1)
-        p=max(groups,key=len)
-        starts=np.array([max(0,np.searchsorted(t,t[i]-.85*T),int(j)) for i,j in zip(p,[0,*p[:-1]])])
-        starts=np.array([j+np.argmin(b[j:i+1]) for i,j in zip(p,starts)])
-        if b[p[0]]-b[starts[0]]<.15:p,starts=p[1:],starts[1:]
-        opts.append((len(p)-np.std(np.diff(t[p]))/T if len(p)>1 else 0,p,starts))
-    return max(opts,key=lambda o:o[0])[1:] if opts else (np.array([],int),np.array([],int))
 
-def starts(t,acc,gyr,R,lin):
-    return detect(t,R)[1]
+if __package__:
+    from .inertial_reps import integrate
+else:
+    from inertial_reps import integrate
 
-def _smooth(x,n):
-    return np.convolve(np.pad(x,(n//2,n-1-n//2),mode='edge'),np.ones(n)/n,'valid')
 
-def solve(t, acc, gyr, R, lin):
-    t = np.asarray(t, float); lin = np.asarray(lin, float); gyr = np.asarray(gyr, float)
-    N = len(t)
-    pk, st = detect(t,R)
-
-    P = np.zeros((N, 3))
-    if len(pk) == 0:
-        return P, pk
-    end = min(N - 1, st[-1] + (int(np.median(np.diff(st))) if len(st) > 1 else N - 1))
-    bounds = list(st) + [end]
-    for s0, s1 in zip(bounds[:-1], bounds[1:]):
-        if s1 <= s0 + 2:
+def _options(t, R):
+    x = R[:, 2, :]
+    x = x - x.mean(0)
+    axis = np.linalg.svd(x, full_matrices=False)[2][0]
+    w = max(1, round(.12 / np.median(np.diff(t))))
+    signal = np.convolve(np.pad(x @ axis, w, mode="edge"),
+                         np.ones(2*w+1)/(2*w+1), "valid")
+    low, high = np.percentile(signal, [6, 94])
+    if high-low < .35:
+        return
+    normalized = (signal-low)/(high-low)
+    for y in (normalized, 1-normalized):
+        maxima = np.flatnonzero((y[1:-1] >= y[:-2]) &
+                               (y[1:-1] > y[2:]) & (y[1:-1] > .73))+1
+        peaks = []
+        for i in maxima:
+            if not peaks or (t[i]-t[peaks[-1]] > .85 and y[peaks[-1]:i].min() < .35):
+                peaks.append(i)
+            elif y[i] > y[peaks[-1]]:
+                peaks[-1] = i
+        if len(peaks) < 2:
             continue
-        seg = slice(s0, s1 + 1)
-        tt = t[seg] - t[s0]
-        # per-segment constant accel bias removal (gravity residual); all 3 axes kept unscaled
-        aa = lin[seg] - lin[seg].mean(0)
-        dt = np.diff(tt)
-        v = np.vstack([np.zeros(3), np.cumsum(0.5 * (aa[1:] + aa[:-1]) * dt[:, None], 0)])
-        v = v - np.outer(tt / tt[-1], v[-1])                 # ZUPT: rest at both ends
-        w = max(3, int(len(tt) * 0.6))                       # high-pass: remove slow velocity drift
-        v = v - np.stack([_smooth(v[:, k], w) for k in range(3)], 1)
-        P[seg] = np.vstack([np.zeros(3), np.cumsum(0.5 * (v[1:] + v[:-1]) * dt[:, None], 0)])
-    if end < N - 1:
-        P[end + 1:] = P[end]
-    return P, pk
+        gaps = np.diff(t[peaks])
+        period = np.median(gaps)
+        groups = np.split(peaks, np.flatnonzero(gaps > 1.75*period)+1)
+        events = max(groups, key=len)
+        if len(events) < 2:
+            continue
+        bounds = []
+        for j, i in zip([0, *events[:-1]], events):
+            start = max(j, np.searchsorted(t, t[i]-.85*period))
+            bounds.append(start+np.argmin(y[start:i+1]))
+        if y[events[0]]-y[bounds[0]] < .15:
+            bounds, events = bounds[1:], events[1:]
+        if len(events) < 2:
+            continue
+        period = np.median(np.diff(t[events]))
+        last = events[-1]
+        stop = np.searchsorted(t, t[last]+.75*period)
+        end = last + np.argmin(y[last:stop])
+        if end <= last:
+            end = len(t)-1
+        yield events, np.array([*bounds, end], int), period
+
+
+def replay(t, acc, gyr, R, lin):
+    t, R, lin = (np.asarray(v, float) for v in (t, R, lin))
+    if not all(np.isfinite(v).all() for v in (t, R, lin)) or not np.all(np.diff(t) > 0):
+        raise ValueError("Expected finite IMU inputs and increasing sample times")
+    empty = np.empty(0, dtype=int)
+    result = np.zeros_like(lin), empty, empty
+    if len(t) < 16 or t[-1]-t[0] < 1.5 or np.max(np.linalg.norm(lin, axis=1)) < .08:
+        return result
+    score = 0
+    for events, bounds, period in _options(t, R):
+        p = integrate(t, lin, period, .7)
+        # A wrist merely rotating in place must not be counted. Require
+        # measurable vertical ascent and descent around the flexion peak.
+        height = p[events, 2] - np.maximum(p[bounds[:-1], 2], p[bounds[1:], 2])
+        keep = height >= .06
+        # A recording can start during the first lift. Reflected padding
+        # assumes zero initial velocity and underestimates this ascent.
+        # Retain its observed peak only when the full return matches the
+        # complete strokes and the next reversal has a compatible cadence.
+        if bounds[0] == 0 and not keep[0] and keep.sum() >= 2:
+            descent = p[events, 2] - p[bounds[1:], 2]
+            gap = t[events[1]] - t[events[0]]
+            keep[0] = (.65*period <= gap <= 1.45*period and
+                       .65 <= descent[0]/np.median(descent[keep]) <= 1.45)
+        selected = events[keep]
+        if len(selected) > score:
+            result = p, selected, bounds
+            score = len(selected)
+    return result
+
+
+def solve(*args):
+    return replay(*args)[:2]
+
+
+def starts(*args):
+    return replay(*args)[2]

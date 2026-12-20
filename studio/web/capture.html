@@ -14,6 +14,8 @@ nav,.row,.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 nav{min-height:76px;padding:12px 0}
 nav strong{font:700 22px Arial;letter-spacing:-1px}
 nav span{color:#5d6c83}
+nav a{color:#205c9a;font-weight:600;text-decoration:none}
+nav a:hover{text-decoration:underline}
 #status{margin-left:auto;font-size:14px}
 #status:before{content:"";display:inline-block;background:#9cabbf;width:9px;height:9px;margin-right:7px;border-radius:50%}
 #status.live:before{background:#079977}
@@ -86,6 +88,7 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 </style>
 <header><nav><img src="mark.svg" width="36" alt=""><strong>MotionLab</strong><span>手腕 IMU 采集</span>
 <button id="analysisTab" aria-expanded="false">动作分析</button>
+<a href="http://127.0.0.1:8766/bay-hack/simulation/fusion_showcase/" target="_blank" rel="noopener">3D 体验</a>
 <span id="status">手表未连接</span><button id="ble">连接蓝牙</button><button id="usb">连接 USB</button><button hidden id="disconnect">断开连接</button></nav></header>
 <main>
 <aside>
@@ -121,7 +124,8 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 (()=>{
  const tab=document.getElementById('analysisTab'),frame=document.getElementById('analysisFrame');
  function show(open){
-   if(open && !frame.hasAttribute('src')) frame.src='motion_lab.html';
+   const source='motion_lab.html'+location.hash.slice('#analysis'.length);
+   if(open && frame.getAttribute('src')!==source) frame.src=source;
    if(!open) frame.contentDocument?.querySelector('video')?.pause();
    frame.hidden=!open;
    document.querySelector('main').hidden=open;
@@ -129,8 +133,9 @@ nav{gap:7px}nav>span:first-of-type{display:none}
    tab.setAttribute('aria-expanded',String(open));
  }
  tab.onclick=()=>{location.hash=frame.hidden?'analysis':''};
- window.addEventListener('hashchange',()=>show(location.hash==='#analysis'));
- if(location.hash==='#analysis') show(true);
+ const reviewing=()=>/^#analysis(?:#[a-z_]+)?$/.test(location.hash);
+ window.addEventListener('hashchange',()=>show(reviewing()));
+ if(reviewing()) show(true);
 })();
 </script>
 <script src="motion.js"></script><script src="wrist_live.js"></script><script src="wire.js"></script><script src="wrist_moves.js"></script><script src="capture.js"></script>

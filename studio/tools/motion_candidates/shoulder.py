@@ -1,97 +1,260 @@
+"""Dumbbell shoulder press, offline. Count sufficient vertical excursions
+with a consistent orientation at lockout to reject equipment handling.
+Use a common transfer function for all world axes with a 3 Hz rolloff.
+"""
 import numpy as np
-# 哑铃推肩：世界系去重力加速度 lin 为主信号；不用原始 GX（gyr[:,0]）。
-MODE = "hp"   # "hp" 全局零相位高通双积分（默认，漂移小） / "zupt" 分段端点零速修正（对照）
 
-def _fs(t):
-    return 1.0 / np.median(np.diff(t))
+RHO = 0.5            # 高通转折频率 / 动作基频
+F_HI = 3.0           # 低通转折频率 Hz
+MIN_REP_S = 1.0      # 周期搜索下限 s
+MAX_REP_S = 12.0     # 周期搜索上限 s
+MIN_SEP = 0.5        # 相邻主峰最小间隔（倍周期）
+WIN_REL = 0.75       # 计算上推幅度的窗口（倍周期）
+KEEP_REL = 0.5       # 相对典型幅度的最低比例
+KEEP_ABS = 0.10      # 幅度绝对下限 m
+POSTURE_DEG = 30.0   # 与其余主峰中位姿态的最大夹角
+FC_FALLBACK = 0.15   # 找不到周期时的高通转折 Hz
 
-def _band(x, fs, lo, hi):
-    # 零相位 FFT 带通（含平滑过渡），去直流/低频漂移和高频抖动
-    n = len(x); m = 1 << int(np.ceil(np.log2(2 * n)))
-    pad = np.concatenate([x, x[::-1]])[:m] if 2 * n >= m else np.pad(np.concatenate([x, x[::-1]]), [(0, m - 2 * n)] + [(0, 0)] * (x.ndim - 1))
-    F = np.fft.rfft(pad, axis=0); f = np.fft.rfftfreq(m, 1 / fs)
-    g = np.ones_like(f)
-    if lo > 0: g *= 1 / (1 + (lo / np.maximum(f, 1e-9)) ** 4)
-    if hi > 0: g *= 1 / (1 + (f / hi) ** 4)
-    sh = (-1,) + (1,) * (x.ndim - 1)
-    return np.fft.irfft(F * g.reshape(sh), m, axis=0)[:n]
 
-def _cumint(x, t):
-    dt = np.diff(t); out = np.zeros_like(x)
-    out[1:] = np.cumsum(0.5 * (x[1:] + x[:-1]) * dt.reshape((-1,) + (1,) * (x.ndim - 1)), axis=0)
-    return out
+# ----------------------------------------------------------------------------- 基础工具
+def _uniform(t, x):
+    dt = float(np.median(np.diff(t)))
+    n = int(np.floor((t[-1] - t[0]) / dt + 1e-6)) + 1
+    g = t[0] + dt * np.arange(n)
+    x = np.asarray(x, float)
+    if x.ndim == 1:
+        return g, dt, np.interp(g, t, x)
+    return g, dt, np.column_stack([np.interp(g, t, c) for c in x.T])
 
-def _period(z, fs):
-    z = z - z.mean(); n = len(z)
-    ac = np.fft.irfft(np.abs(np.fft.rfft(z, 2 * n)) ** 2)[:n]
-    lo, hi = int(1.2 * fs), min(int(8 * fs), n - 1)   # 推肩单次 1.2–8 s
-    if hi <= lo: return 2.5
-    return (lo + int(np.argmax(ac[lo:hi]))) / fs
 
-def _peaks(x, dist, prom_frac):
-    i = np.where((x[1:-1] > x[:-2]) & (x[1:-1] >= x[2:]))[0] + 1
-    if len(i) == 0: return i
-    # 拓扑显著度
-    prom = np.empty(len(i))
-    for k, p in enumerate(i):
-        l = x[max(0, p - dist):p + 1].min(); r = x[p:p + dist + 1].min()
-        prom[k] = x[p] - max(l, r)
-    keep = prom > prom_frac * np.percentile(prom, 90)
-    i, prom = i[keep], prom[keep]
-    order = np.argsort(-prom); sel = []
+def _filt(x, dt, gain):
+    """偶对称延拓后在频域做零相位滤波（记录两端等价于零速度边界）。"""
+    n = len(x)
+    xe = np.concatenate([x, x[::-1]], axis=0)
+    f = np.fft.rfftfreq(len(xe), dt)
+    g = np.asarray(gain(f), float).reshape((-1,) + (1,) * (x.ndim - 1))
+    return np.fft.irfft(np.fft.rfft(xe, axis=0) * g, len(xe), axis=0)[:n]
+
+
+def _disp_gain(fc, fh):
+    wc4 = (2 * np.pi * fc) ** 4
+
+    def gain(f):
+        w = 2 * np.pi * f
+        h = -(w ** 2) / (w ** 4 + wc4 + 1e-30)
+        if fh > 0:
+            h = h / (1 + (f / fh) ** 4)
+        h[0] = 0.0
+        return h
+    return gain
+
+def _autocorr(x):
+    x = np.asarray(x, float) - np.mean(x)
+    n = len(x)
+    s = np.fft.rfft(x, 2 * n)
+    r = np.fft.irfft(np.abs(s) ** 2)[:n]
+    return r / (r[0] + 1e-30)
+
+
+def _smooth(x, w):
+    w = max(1, int(w))
+    if w == 1:
+        return np.asarray(x, float)
+    x = np.asarray(x, float)
+    if x.ndim == 1:
+        k = np.ones(w) / w
+        return np.convolve(np.pad(x, (w // 2, w - 1 - w // 2), mode="edge"), k, "valid")
+    return np.column_stack([_smooth(c, w) for c in x.T])
+
+
+# ----------------------------------------------------------------------------- 周期估计
+def _period(lin_u, gyr_u, dt):
+    pz = _filt(lin_u[:, 2], dt, _disp_gain(RHO * FC_FALLBACK, F_HI))
+    az = np.abs(_filt(lin_u[:, 2], dt, lambda f: 1.0 / (1 + (f / F_HI) ** 4)))
+    gm = _smooth(np.linalg.norm(gyr_u, axis=1), max(1, int(round(0.2 / dt))))  # gyr_u is Y/Z only
+    r = _autocorr(pz) + _autocorr(az) + _autocorr(gm)
+    lo = int(MIN_REP_S / dt)
+    hi = min(int(MAX_REP_S / dt), len(r) // 2)
+    if hi <= lo + 2 or not np.isfinite(r[lo:hi]).all():
+        return None, 0.0
+    k = lo + int(np.argmax(r[lo:hi]))
+    frac = float(k)
+    if 1 <= k < len(r) - 1:
+        den = r[k - 1] - 2 * r[k] + r[k + 1]
+        if den < 0:
+            frac = k + 0.5 * (r[k - 1] - r[k + 1]) / den
+    strength = float(r[k] / 3.0)
+    return float(frac * dt), strength
+
+
+# ----------------------------------------------------------------------------- 主峰检测
+def _topo_peaks(x, prom):
+    idx = np.flatnonzero((x[1:-1] > x[:-2]) & (x[1:-1] >= x[2:])) + 1
+    keep = []
+    for p in idx:
+        l = p
+        while l > 0 and x[l - 1] <= x[p]:
+            l -= 1
+        r = p
+        while r < len(x) - 1 and x[r + 1] <= x[p]:
+            r += 1
+        if x[p] - max(x[l:p + 1].min(), x[p:r + 1].min()) >= prom:
+            keep.append(int(p))
+    return np.array(keep, dtype=int)
+
+
+def _greedy(peaks, scores, min_sep):
+    order = np.argsort(-scores)
+    sel = []
     for k in order:
-        if all(abs(i[k] - s) >= dist for s in sel): sel.append(i[k])
+        if all(abs(int(peaks[k]) - s) >= min_sep for s in sel):
+            sel.append(int(peaks[k]))
     return np.array(sorted(sel), dtype=int)
 
-def _vertical(t, lin):
-    fs = _fs(t)
-    a = _band(lin, fs, 0.12, 3.0)
-    v = _band(_cumint(a, t), fs, 0.12, 0)
-    p = _band(_cumint(v, t), fs, 0.12, 0)
-    return a, v, p, fs
 
-def solve(t, acc, gyr, R, lin):
-    t = np.asarray(t, float); lin = np.asarray(lin, float)
-    a, v, p, fs = _vertical(t, lin)
-    T = _period(p[:, 2], fs)
-    dist = max(int(0.55 * T * fs), int(0.8 * fs))
-    ev = _peaks(p[:, 2], dist, 0.35)
-    # 排除准备动作/手腕转动：要求峰处竖直位移的上推幅度达到典型动作幅度的一半，
-    # 手腕旋转只产生角速度和微小线加速度，不会产生竖直位移峰
-    if len(ev):
-        amp = np.array([p[e, 2] - p[max(0, e - dist):e + 1, 2].min() for e in ev])
-        ev = ev[amp > 0.45 * np.median(amp)]
-    if MODE == "hp":
-        return p - p[0], ev
-    st = starts(t, acc, gyr, R, lin, _ev=ev, _p=p, _dist=dist)
-    # 分段：每段起点(推举底部)位置归零；段内速度按端点零速(底部静止)线性去漂移，
-    # 不强制位置闭合，慢回收保留其真实残差
-    raw_a = _band(lin, fs, 0.0, 3.0)
-    P = np.zeros_like(lin)
-    bounds = list(st) + [len(t)]
-    for k in range(len(bounds) - 1):
-        s, e = bounds[k], bounds[k + 1]
-        if e - s < 3: continue
-        tt = t[s:e]; aa = raw_a[s:e] - raw_a[s:e].mean(axis=0) * 0  # 保留三轴真实贡献
-        vv = _cumint(aa, tt)
-        w = (tt - tt[0]) / (tt[-1] - tt[0])
-        vv = vv - w[:, None] * vv[-1]          # 端点零速修正（ZUPT）
-        P[s:e] = _cumint(vv, tt)
-    if bounds[0] > 0:
-        P[:bounds[0]] = 0.0
-    return P, ev
+def _median_postures(R_u, peaks):
+    if len(peaks) == 0:
+        return np.empty(0), np.empty(0, dtype=int)
+    # world-up vector expressed in the body frame = third row of R
+    ups = R_u[:, 2, :]
+    ups = ups / np.maximum(np.linalg.norm(ups, axis=1, keepdims=True), 1e-30)
+    med = np.median(ups[peaks], axis=0)
+    nrm = np.linalg.norm(med)
+    if nrm < 1e-12:
+        return np.zeros(len(peaks)), peaks
+    med = med / nrm
+    ang = np.degrees(np.arccos(np.clip(ups[peaks] @ med, -1.0, 1.0)))
+    return ang, peaks
 
-def starts(t, acc, gyr, R, lin, _ev=None, _p=None, _dist=None):
-    t = np.asarray(t, float)
-    if _ev is None:
-        a, v, _p, fs = _vertical(t, np.asarray(lin, float))
-        T = _period(_p[:, 2], fs); _dist = max(int(0.55 * T * fs), int(0.8 * fs))
-        _, _ev = solve(t, acc, gyr, R, lin)
-    z = _p[:, 2]; out = []
-    for k, e in enumerate(_ev):
-        lo = _ev[k - 1] if k else max(0, e - _dist)
-        out.append(lo + int(np.argmin(z[lo:e + 1])))
-    if len(_ev):
-        e = _ev[-1]; hi = min(len(z), e + _dist)
-        out.append(e + int(np.argmin(z[e:hi])))
-    return np.unique(np.array(out, dtype=int))
+
+def _detect(t_u, dt, P_u, R_u, T):
+    z = P_u[:, 2]
+    n = len(z)
+    win = max(3, int(round(WIN_REL * T / dt)))
+    peaks = _topo_peaks(z, KEEP_ABS)
+    if len(peaks) == 0:
+        return np.empty(0, dtype=int), np.empty(0)
+    rise = np.empty(len(peaks))
+    for k, p in enumerate(peaks):
+        lo = max(0, p - win)
+        hi = min(n, p + win + 1)
+        rise[k] = z[p] - max(z[lo:p + 1].min(), z[p:hi].min())
+    ang, _ = _median_postures(R_u, peaks)
+
+    # robust "typical" press amplitude from the upper half of candidates
+    strong = rise[rise >= KEEP_ABS]
+    typical = float(np.median(strong)) if len(strong) else float(rise.max())
+    thresh = max(KEEP_ABS, KEEP_REL * typical)
+    keep = (rise >= thresh)
+    # posture gate: a candidate far from the median press posture is not a press top
+    if len(ang) >= 3:
+        med_ang = float(np.median(ang))
+        keep &= ang <= max(POSTURE_DEG, 2.0 * med_ang + 5.0)
+
+    peaks = peaks[keep]
+    if len(peaks) == 0:
+        return peaks, rise[keep]
+    scores = np.array([z[p] - z[max(0, p - win):p + 1].min() for p in peaks])
+    peaks = _greedy(peaks, scores, max(3, int(round(MIN_SEP * T / dt))))
+    return peaks, scores
+
+
+def _bounds_from_events(P_u, events, dt, T):
+    z = P_u[:, 2]
+    n = len(z)
+    if len(events) == 0:
+        return np.array([0], dtype=int)
+    win = max(3, int(round(WIN_REL * T / dt)))
+    starts = []
+    for k, e in enumerate(events):
+        lo = int(events[k - 1]) if k else max(0, int(e) - win)
+        starts.append(lo + int(np.argmin(z[lo:int(e) + 1])))
+    e = int(events[-1])
+    starts.append(min(n - 1, e + int(np.argmin(z[e:min(n, e + win)]))))
+    return np.unique(np.array(starts, dtype=int))
+
+
+# ----------------------------------------------------------------------------- 主接口
+def _prepare(t, acc, gyr, R, lin):
+    t = np.asarray(t, float).ravel()
+    R = np.asarray(R, float)
+    lin = np.asarray(lin, float)
+    gyr = np.asarray(gyr, float)
+    n = len(t)
+    if n < 8 or lin.shape != (n, 3) or R.shape != (n, 3, 3) or gyr.shape != (n, 3):
+        return None
+    if not (np.all(np.isfinite(t)) and np.all(np.isfinite(lin)) and np.all(np.isfinite(R))
+            and np.all(np.isfinite(gyr[:, 1:3]))):
+        return None
+    dt_t = np.diff(t)
+    if not np.all(dt_t > 0):
+        return None
+    g, dt, lin_u = _uniform(t, lin)
+    _, _, gyr_u = _uniform(t, gyr[:, 1:3])   # GX column is never read (low byte corrupted)
+    R_u = np.empty((len(g), 3, 3))
+    for i in range(3):
+        for j in range(3):
+            R_u[:, i, j] = np.interp(g, t, R[:, i, j])
+    # re-orthonormalize interpolated rotations (batched polar factor)
+    U, _, Vt = np.linalg.svd(R_u)
+    M = U @ Vt
+    neg = np.linalg.det(M) < 0
+    if np.any(neg):
+        U[neg, :, -1] *= -1
+        M[neg] = U[neg] @ Vt[neg]
+    R_u = M
+    T, strength = _period(lin_u, gyr_u, dt)
+    fc = RHO * (1.0 / T) if T else FC_FALLBACK
+    P_u = _filt(lin_u, dt, _disp_gain(fc, F_HI))
+    return dict(t=t, g=g, dt=dt, lin_u=lin_u, gyr_u=gyr_u, R_u=R_u, P_u=P_u, T=T, strength=strength)
+
+
+def _detect_consistent(ctx):
+    """Detect events on the uniform grid; if >=4 events agree with a median
+    interval within 35% of the autocorrelation period, refilter once at that
+    period and redetect (shared by solve() and starts())."""
+    g, dt, P_u, R_u, T = ctx["g"], ctx["dt"], ctx["P_u"], ctx["R_u"], ctx["T"]
+    if T is None:
+        return P_u, np.empty(0, dtype=int), T
+    ev_u, _ = _detect(g, dt, P_u, R_u, T)
+    if len(ev_u) >= 4:
+        med = float(np.median(np.diff(g[ev_u])))
+        if med > 0 and abs(med - T) / T <= 0.35 and abs(med - T) > 0.05 * T:
+            P_u = _filt(ctx["lin_u"], dt, _disp_gain(RHO / med, F_HI))
+            ev_u, _ = _detect(g, dt, P_u, R_u, med)
+            T = med
+    return P_u, ev_u, T
+
+
+def replay(t, acc, gyr, R, lin):
+    ctx = _prepare(t, acc, gyr, R, lin)
+    if ctx is None:
+        n = len(np.asarray(t).ravel()) if np.asarray(t).size else 0
+        return np.zeros((n, 3)), np.empty(0, dtype=int), np.empty(0, dtype=int)
+    g, dt = ctx["g"], ctx["dt"]
+    P_u, ev_u, T = _detect_consistent(ctx)
+    P = np.column_stack([np.interp(ctx["t"], g, P_u[:, i]) for i in range(3)])
+    P = P - P[0]
+    if len(ev_u):
+        ev = np.searchsorted(ctx["t"], g[ev_u])
+        ev = np.clip(ev, 0, len(ctx["t"]) - 1).astype(int)
+        # keep the genuinely higher original sample if interpolation shifted by one
+        for k, e in enumerate(ev):
+            cand = [x for x in (e - 1, e, e + 1) if 0 <= x < len(ctx["t"])]
+            ev[k] = cand[int(np.argmax(P[cand, 2]))]
+        ev = np.unique(ev)
+    else:
+        ev = np.empty(0, dtype=int)
+    if not len(ev) or T is None:
+        return P, np.empty(0, int), np.empty(0, int)
+    edges = _bounds_from_events(P_u, ev_u, dt, T)
+    idx = np.searchsorted(ctx["t"], g[edges])
+    return P, ev, np.unique(np.clip(idx, 0, len(P)-1).astype(int))
+
+
+def solve(*args):
+    return replay(*args)[:2]
+
+
+def starts(*args):
+    return replay(*args)[2]
