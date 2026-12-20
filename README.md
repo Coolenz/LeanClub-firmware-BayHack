@@ -127,7 +127,7 @@ USB 命令 `DIAG` 返回本次开机以来的累计值。`io` 统计采集时 I�
 
 ## 以后升级
 
-每次 OTA 前按 [发布流程](AGENTS.md) 推送并核对 GitHub 上的 main 和版本标签。v1.1.3 及更早的 motionlab 设备先安装 v1.1.4 过渡镜像 firmware/release/motionlab-bridge.bin，重连核对版本后再安装 v1.2.5 的 leanclub_lab.bin。过渡镜像可由 Git 标签 v1.1.4 的 motionlab.bin 构建后改名获得。已迁移设备直接使用 leanclub_lab.bin。
+每次 OTA 前按 [发布流程](AGENTS.md) 同步到 Gitee 和 GitHub，分别核对发布提交和对应版本标签。v1.1.3 及更早的 motionlab 设备先安装 v1.1.4 过渡镜像 firmware/release/motionlab-bridge.bin，重连核对版本后再安装 v1.2.5 的 leanclub_lab.bin。过渡镜像可由 Git 标签 v1.1.4 的 motionlab.bin 构建后改名获得。已迁移设备直接使用 leanclub_lab.bin。
 
 - **有线优先**。在网页 USB 连接后打开「固件升级」，选择 `firmware/release/leanclub_lab.bin`，点击「开始升级」。也可以先断开网页串口，再双击 **firmware/有线升级.cmd** 或将新的应用 bin 拖放到这个脚本上。
 - **蓝牙升级**。第一次先 USB 连接，在「固件升级」中「用 USB 读取密钥」。需要跨会话使用时可复制后妥善保存。关掉对话框，断开 USB，保持板子供电，切换为蓝牙。再次打开升级页面，使用同一页保留的密钥或粘贴已保存的 64 位十六进制密钥，选择应用 bin。普通蓝牙数据采集无需密钥。密钥不写入网页存储。
