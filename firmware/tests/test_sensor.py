@@ -8,7 +8,7 @@ with TemporaryDirectory() as folder:
     tmp = Path(folder)
     (tmp/'driver').mkdir()
     (tmp/'freertos').mkdir()
-    for name in ('driver/i2c_master.h','esp_err.h','esp_timer.h','sdkconfig.h','driver/gpio.h',
+    for name in ('driver/i2c_master.h','esp_err.h','esp_timer.h','esp_rom_sys.h','sdkconfig.h','driver/gpio.h',
                  'freertos/FreeRTOS.h','freertos/task.h'):
         (tmp/name).touch()
     binary = tmp/'sensor_test.exe'

@@ -3,7 +3,6 @@
 #include <stdatomic.h>
 #include "esp_log.h"
 #include "sdkconfig.h"
-#include "nimble/nimble_port.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -22,12 +21,15 @@ static const ble_uuid128_t service_uuid = ML_UUID(1);
 static const ble_uuid128_t rx_uuid = ML_UUID(2);
 static const ble_uuid128_t tx_uuid = ML_UUID(3);
 static uint16_t tx_handle;
-// GAP transitions and the retry callback run on the same NimBLE event queue.
-// Connection ownership is independent of CCCD notification subscriptions.
-static bool started, synced, retry_pending;
+// Only NimBLE's default event queue changes the peer and its deadlines.
+// A delayed tick rechecks the current connection, even if a handle was reused.
+static bool started, synced;
 static uint16_t peer = BLE_HS_CONN_HANDLE_NONE;
-static struct ble_npl_callout adv_retry;
+static struct ble_npl_event watchdog;
+static int64_t retry_adv_us, subscribe_by_us;
+static unsigned terminate_attempts;
 static unsigned backoff_ms = CONFIG_MOTION_BLE_ADV_RETRY_MS;
+enum { SUBSCRIBE_GRACE_US = 15000000, TERMINATE_RETRY_US = 2000000, FAST_ATTEMPTS = 3 };
 
 // Low 16 bits are the subscribed connection handle. Change the generation on
 // every subscription so a reused connection handle can't resume a partial send.
@@ -78,8 +80,8 @@ static int gap_event(struct ble_gap_event *event, void *arg);
 
 static void advertise(void)
 {
-    if (!synced || peer != BLE_HS_CONN_HANDLE_NONE || retry_pending ||
-        ble_gap_adv_active()) return;
+    if (!synced || peer != BLE_HS_CONN_HANDLE_NONE || ble_gap_adv_active() ||
+        esp_timer_get_time() < retry_adv_us) return;
     uint8_t address_type = 0;
     // Flags + 128-bit service + full name exceed the 31-byte legacy ADV limit.
     const struct ble_hs_adv_fields adv = {
@@ -98,19 +100,73 @@ static void advertise(void)
     if (!rc) rc = ble_gap_adv_rsp_set_fields(&rsp);
     if (!rc) rc = ble_gap_adv_start(address_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL);
     if (!rc || ble_gap_adv_active()) {
+        retry_adv_us = 0;
         backoff_ms = CONFIG_MOTION_BLE_ADV_RETRY_MS;
         return;
     }
     ESP_LOGW(name, "Advertising failed (%d), retry in %u ms", rc, backoff_ms);
-    retry_pending = ble_npl_callout_reset(&adv_retry, pdMS_TO_TICKS(backoff_ms)) == 0;
+    retry_adv_us = esp_timer_get_time() + backoff_ms * 1000LL;
     backoff_ms *= 2;
     if (backoff_ms > CONFIG_MOTION_BLE_ADV_MAX_MS) backoff_ms = CONFIG_MOTION_BLE_ADV_MAX_MS;
 }
 
-static void retry_advertising(struct ble_npl_event *event)
+static void forget_peer(void)
 {
-    retry_pending = false;
-    advertise();
+    peer = BLE_HS_CONN_HANDLE_NONE;
+    subscribe_by_us = 0;
+    terminate_attempts = 0;
+    end_session();
+}
+
+static void wait_for_subscription(void)
+{
+    subscribe_by_us = esp_timer_get_time() + SUBSCRIBE_GRACE_US;
+    terminate_attempts = 0;
+}
+
+static void retry_termination(void)
+{
+    // Back off after repeated stack errors. A stale peer must not occupy the
+    // only connection indefinitely just because the controller was busy.
+    subscribe_by_us = esp_timer_get_time() +
+                      (terminate_attempts >= FAST_ATTEMPTS ? SUBSCRIBE_GRACE_US : TERMINATE_RETRY_US);
+}
+
+static void check_link(struct ble_npl_event *event)
+{
+    if (!synced) return;
+    if (peer == BLE_HS_CONN_HANDLE_NONE) {
+        advertise();
+        return;
+    }
+    int rc = ble_gap_conn_find(peer, NULL);
+    if (rc == BLE_HS_ENOTCONN) {
+        forget_peer();
+        advertise();
+        return;
+    }
+    // A stalled IMU, idle stream or slow OTA is never a reason to disconnect.
+    // Only release the single connection slot if TX is still unsubscribed.
+    if (rc || link_ble_ready() || !subscribe_by_us || esp_timer_get_time() < subscribe_by_us) return;
+    terminate_attempts++;
+    rc = ble_gap_terminate(peer, BLE_ERR_REM_USER_CONN_TERM);
+    ESP_LOGW(name, "No TX subscription, termination request %u (%d)", terminate_attempts, rc);
+    // The controller still owns the slot until DISCONNECT or ENOTCONN.
+    if (!rc || rc == BLE_HS_EALREADY) subscribe_by_us = 0;
+    else retry_termination();
+}
+
+void link_ble_tick(void)
+{
+    // Only ble_sender calls this. A full NimBLE queue must never block the
+    // shared ESP timer task that wakes the IMU sampler, or hold the TX mutex.
+    static int64_t next_tick_us;
+    if (!started) return;
+    int64_t now = esp_timer_get_time();
+    if (now < next_tick_us) return;
+    const unsigned tick_ms = CONFIG_MOTION_BLE_ADV_RETRY_MS < 200 ? CONFIG_MOTION_BLE_ADV_RETRY_MS : 200;
+    next_tick_us = now + tick_ms * 1000LL;
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &watchdog);
 }
 
 static int gap_event(struct ble_gap_event *event, void *arg)
@@ -118,13 +174,19 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status != 0) advertise();
-        else if (peer == BLE_HS_CONN_HANDLE_NONE) peer = event->connect.conn_handle;
+        else if (peer == BLE_HS_CONN_HANDLE_NONE) {
+            peer = event->connect.conn_handle;
+            wait_for_subscription();
+        }
         break;
     case BLE_GAP_EVENT_DISCONNECT:
         if (event->disconnect.conn.conn_handle != peer) break;
-        peer = BLE_HS_CONN_HANDLE_NONE;
-        end_session();
+        forget_peer();
         advertise();
+        break;
+    case BLE_GAP_EVENT_TERM_FAILURE:
+        if (event->term_failure.conn_handle == peer && terminate_attempts && !link_ble_ready())
+            retry_termination();
         break;
     case BLE_GAP_EVENT_ADV_COMPLETE:
         advertise();
@@ -132,9 +194,12 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_SUBSCRIBE:
         if (peer == BLE_HS_CONN_HANDLE_NONE || event->subscribe.conn_handle != peer ||
             event->subscribe.attr_handle != tx_handle) break;
-        if (!event->subscribe.cur_notify) {
+        if (!event->subscribe.cur_notify && link_ble_ready()) {
             end_session();
-        } else if (!link_ble_ready()) {
+            wait_for_subscription();
+        } else if (event->subscribe.cur_notify && !link_ble_ready()) {
+            subscribe_by_us = 0;
+            terminate_attempts = 0;
             uint32_t next = (atomic_load(&session) & 0xffff0000U) + 0x10000U;
             atomic_store(&session, next | event->subscribe.conn_handle);
         }
@@ -154,11 +219,9 @@ static void on_sync(void)
 static void on_reset(int reason)
 {
     synced = false;
-    peer = BLE_HS_CONN_HANDLE_NONE;
-    ble_npl_callout_stop(&adv_retry);
-    retry_pending = false;
+    forget_peer();
+    retry_adv_us = 0;
     backoff_ms = CONFIG_MOTION_BLE_ADV_RETRY_MS;
-    end_session();
     ESP_LOGW(name, "BLE host reset (%d)", reason);
 }
 
@@ -185,11 +248,7 @@ esp_err_t link_ble_start(void)
         nimble_port_deinit();
         return ESP_FAIL;
     }
-    if (ble_npl_callout_init(&adv_retry, nimble_port_get_dflt_eventq(),
-                             retry_advertising, NULL) != 0) {
-        nimble_port_deinit();
-        return ESP_ERR_NO_MEM;
-    }
+    ble_npl_event_init(&watchdog, check_link, NULL);
     started = true;
     nimble_port_freertos_init(host_task);
     return ESP_OK;

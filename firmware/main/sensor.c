@@ -7,6 +7,7 @@
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "sdkconfig.h"
 
@@ -16,8 +17,8 @@ enum {
     REG_MAG = 0x10, REG_QUAT = 0x16, REG_EULER = 0x26, REG_ALGORITHM = 0x61,
     ALGORITHM_SIX_AXIS = 0x06, TIMEOUT_MS = 20, SCL_WAIT_US = 5000,
     MIN_FAILURES = 8, IO_GRACE_US = 300000, NO_SAMPLE_US = 2000000,
-    FAST_RETRY_US = 40000,
-    RETRY_US = 1000000, SETTLE_US = 1000000, WRITE_GUARD_US = 5000000,
+    FAST_RETRY_US = 40000, PRESENCE_RETRY_US = 200000, RETRY_US = 1000000,
+    SETTLE_US = 1000000, MAX_WRITE_GUARD_US = 5000000, HALF_CLOCK_US = 10,
 };
 
 static i2c_master_bus_handle_t bus;
@@ -35,6 +36,7 @@ typedef struct {
 static failure_streak_t io_streak, sample_streak, probe_streak, preflight_streak;
 static int64_t retry_us;
 static int64_t next_write_us;
+static int write_guard_us = SETTLE_US;
 static const char *stage = "init";
 static esp_err_t last_error;
 static uint8_t last_reg;
@@ -118,13 +120,70 @@ esp_err_t sensor_init(void)
     return err;
 }
 
+// Use one shared stretch budget for the whole clear attempt. Never drive
+// either wire high, and never advance a clock while SCL is held low.
+static bool clock_released(int *budget)
+{
+    while (!gpio_get_level(CONFIG_MOTION_SCL)) {
+        if (*budget < HALF_CLOCK_US) return false;
+        esp_rom_delay_us(HALF_CLOCK_US);
+        *budget -= HALF_CLOCK_US;
+    }
+    return true;
+}
+
+static esp_err_t clear_data_line(int *budget)
+{
+    for (int i = 0; i < 9 && !gpio_get_level(CONFIG_MOTION_SDA); ++i) {
+        gpio_set_level(CONFIG_MOTION_SCL, 0);
+        esp_rom_delay_us(HALF_CLOCK_US);
+        gpio_set_level(CONFIG_MOTION_SCL, 1);
+        if (!clock_released(budget)) return ESP_ERR_TIMEOUT;
+        esp_rom_delay_us(HALF_CLOCK_US);
+    }
+    if (!gpio_get_level(CONFIG_MOTION_SDA)) return ESP_ERR_TIMEOUT;
+    // STOP: set up SDA low with SCL low, then release SCL before SDA.
+    gpio_set_level(CONFIG_MOTION_SCL, 0);
+    gpio_set_level(CONFIG_MOTION_SDA, 0);
+    esp_rom_delay_us(HALF_CLOCK_US);
+    gpio_set_level(CONFIG_MOTION_SCL, 1);
+    if (!clock_released(budget)) return ESP_ERR_TIMEOUT;
+    esp_rom_delay_us(HALF_CLOCK_US);
+    gpio_set_level(CONFIG_MOTION_SDA, 1);
+    esp_rom_delay_us(HALF_CLOCK_US);
+    return ESP_OK;
+}
+
+static esp_err_t ensure_idle(gpio_config_t pins)
+{
+    int budget = SCL_WAIT_US;
+    esp_rom_delay_us(HALF_CLOCK_US);
+    if (!clock_released(&budget)) return ESP_ERR_TIMEOUT;
+    if (!gpio_get_level(CONFIG_MOTION_SDA)) {
+        // Preload the released level before enabling open-drain outputs.
+        gpio_set_level(CONFIG_MOTION_SDA, 1);
+        gpio_set_level(CONFIG_MOTION_SCL, 1);
+        pins.mode = GPIO_MODE_INPUT_OUTPUT_OD;
+        esp_err_t err = gpio_config(&pins);
+        if (err == ESP_OK) err = clear_data_line(&budget);
+        // Also release both wires on an interrupted STOP or a timeout.
+        gpio_set_direction(CONFIG_MOTION_SCL, GPIO_MODE_INPUT);
+        gpio_set_direction(CONFIG_MOTION_SDA, GPIO_MODE_INPUT);
+        if (err != ESP_OK) return err;
+    }
+    esp_rom_delay_us(HALF_CLOCK_US);
+    return gpio_get_level(CONFIG_MOTION_SDA) && gpio_get_level(CONFIG_MOTION_SCL)
+           ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
 static esp_err_t rebuild_bus(int *sda_high, int *scl_high)
 {
     // No concurrent I2C users. A held-low wire may prevent a controller reset,
     // so still detach it and check the passive line state afterwards.
     if (bus) {
         stage = "detach";
-        (void)i2c_master_bus_reset(bus);
+        if (gpio_get_level(CONFIG_MOTION_SCL) && gpio_get_level(CONFIG_MOTION_SDA))
+            (void)i2c_master_bus_reset(bus);
         if (imu) {
             esp_err_t e = i2c_master_bus_rm_device(imu);
             if (e != ESP_OK) return e;
@@ -151,13 +210,22 @@ static esp_err_t rebuild_bus(int *sda_high, int *scl_high)
             *scl_high += gpio_get_level(CONFIG_MOTION_SCL);
         }
     }
+    esp_err_t idle = ensure_idle(released);
+    if (idle != ESP_OK) {
+        stage = gpio_get_level(CONFIG_MOTION_SCL) ? "sda_low" : "scl_low";
+        return idle;
+    }
     return attach_bus();
 }
 
 esp_err_t sensor_recover(int *sda_high, int *scl_high)
 {
     last_error = rebuild_bus(sda_high, scl_high);
-    if (last_error != ESP_OK) retry_bus(last_error, RETRY_US);
+    if (last_error != ESP_OK) {
+        bool held = !bus && last_error == ESP_ERR_TIMEOUT &&
+                    (!gpio_get_level(CONFIG_MOTION_SCL) || !gpio_get_level(CONFIG_MOTION_SDA));
+        retry_bus(last_error, held ? PRESENCE_RETRY_US : RETRY_US);
+    }
     return last_error;
 }
 
@@ -281,8 +349,11 @@ static bool configure_fusion(void)
     last_reg = REG_ALGORITHM;
     last_error = i2c_master_transmit(imu, command, sizeof(command), TIMEOUT_MS);
     int64_t now = esp_timer_get_time();
-    // Bound repeated writes on a noisy or repeatedly disconnected bus.
-    next_write_us = now + WRITE_GUARD_US;
+    // A write with a lost ACK can still have reached the IMU. Always
+    // respect its one-second settle time. Back off until a sample succeeds.
+    next_write_us = now + write_guard_us;
+    write_guard_us *= 2;
+    if (write_guard_us > MAX_WRITE_GUARD_US) write_guard_us = MAX_WRITE_GUARD_US;
     if (last_error != ESP_OK) return false;
     stage = "settle";
     state = MISSING;
@@ -305,7 +376,7 @@ bool sensor_poll(uint8_t out[32])
         }
     }
     if (!imu) return false;
-    if (state != READY) {
+    if (state != READY && mode != MODE_SENT) {
         // The IDF probe treats a disconnected module as a normal NACK.
         stage = "probe";
         last_reg = 0;
@@ -321,12 +392,13 @@ bool sensor_poll(uint8_t out[32])
             }
             // An absent module can stay unplugged for hours. A plain NACK on
             // a fresh bus only needs another probe, not repeated allocations.
-            if (err == ESP_ERR_NOT_FOUND && mode != MODE_SETTLING) {
+            bool idle = gpio_get_level(CONFIG_MOTION_SDA) && gpio_get_level(CONFIG_MOTION_SCL);
+            if (idle && err == ESP_ERR_NOT_FOUND && mode != MODE_SETTLING) {
                 state = MISSING;
                 mode = MODE_WAIT;
-                retry_us = esp_timer_get_time() + RETRY_US;
+                retry_us = now + PRESENCE_RETRY_US;
             } else {
-                retry_bus(err, RETRY_US);
+                retry_bus(err, idle ? RETRY_US : 0);
             }
             return false;
         }
@@ -342,8 +414,14 @@ bool sensor_poll(uint8_t out[32])
                 state = ERROR_STATE;
                 mode = MODE_FAILED;
                 int64_t now = esp_timer_get_time();
-                bool persistent = sustained(&preflight_streak, now, IO_GRACE_US);
-                rebuild_pending = persistent && last_error != ESP_OK;
+                // An ACK followed by blank registers can otherwise keep
+                // preflight stuck forever, without ever resetting the bus.
+                bool persistent = sustained(&preflight_streak, now,
+                                            last_error == ESP_OK ? NO_SAMPLE_US : IO_GRACE_US);
+                // A failed configuration write already incurs at least a
+                // second of silence. Do not wait eight such intervals.
+                rebuild_pending = persistent ||
+                                  (last_reg == REG_ALGORITHM && preflight_streak.count >= 2);
                 retry_us = now + (persistent ? RETRY_US : FAST_RETRY_US);
                 // A failed write might have reached the module.
                 if (retry_us < next_write_us) retry_us = next_write_us;
@@ -370,11 +448,12 @@ bool sensor_poll(uint8_t out[32])
             if (sustained(&io_streak, now, IO_GRACE_US)) stalled = true;
         }
         if (stalled) retry_bus(last_error, 0);
-        else state = READY;
         return false;
     }
     memcpy(out, sample, sizeof(sample));
     io_streak.count = sample_streak.count = 0;
+    write_guard_us = SETTLE_US;
+    next_write_us = 0;
     stage = "ready";
     state = READY;
     return true;

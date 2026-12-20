@@ -15,22 +15,33 @@ def run(port):
         try:
             s.reset_input_buffer()
             s.write(b'\nSTOP\nINFO\n')
-            deadline = time.monotonic() + 4
+            start = time.monotonic()
+            pending, hello, attempts = b'\nINFO\n', None, 1
             ready = False
             while True:
                 row = s.readline(256).strip()
-                if not ready and row.startswith(b'INFO MotionLab '):
+                now = time.monotonic()
+                if hello is None and row.startswith(b'INFO MotionLab '):
                     if b'V2' not in row.split()[9:]:
                         raise ValueError('V2 firmware required')
-                    s.write(b'STREAM 2\n')
+                    hello = row
+                    pending, start, attempts = b'STREAM 2\n', now, 1
+                    s.write(pending)
+                    continue
+                # INFO alone enables the legacy stream. A lost STREAM request
+                # must not leave this reader waiting for M2 forever.
+                if not ready and hello and (row == b'OK 2' or row.startswith((b'M2 ', b'T '))):
                     ready = True
+                    print(hello.decode('ascii', 'replace'), flush=True)
+                if ready and row.startswith((b'M2 ', b'T ', b'S ')):
                     print(row.decode('ascii', 'replace'), flush=True)
-                elif ready and row.startswith((b'M2 ', b'T ', b'S ')):
-                    print(row.decode('ascii', 'replace'), flush=True)
-                # Only the initial handshake has a deadline. The ESP32 may
-                # spend arbitrarily long restoring its IMU while USB stays up.
-                if not ready and time.monotonic() > deadline:
-                    raise TimeoutError('USB timeout')
+                # Once negotiated, IMU silence never closes a healthy port.
+                if not ready:
+                    if now - start >= 4:
+                        raise TimeoutError('USB handshake timeout')
+                    if attempts < 3 and now - start >= attempts:
+                        s.write(pending)
+                        attempts += 1
         finally:
             if s.is_open:
                 s.write(b'STOP\n')

@@ -46,20 +46,60 @@ static int i2c_master_bus_rm_device(void *imu) {
     return ESP_OK;
 }
 typedef struct { uint64_t pin_bit_mask; int mode,pull_up_en,pull_down_en,intr_type; } gpio_config_t;
-enum { GPIO_MODE_INPUT=1, GPIO_PULLUP_ENABLE=1, GPIO_PULLDOWN_DISABLE=0, GPIO_INTR_DISABLE=0 };
+enum { GPIO_MODE_INPUT=1, GPIO_MODE_INPUT_OUTPUT_OD=2, GPIO_PULLUP_ENABLE=1,
+       GPIO_PULLDOWN_DISABLE=0, GPIO_INTR_DISABLE=0 };
 #define pdMS_TO_TICKS(t) (t)
 #define vTaskDelay(t) (now+=(t)*1000)
+static bool sda_released=true, scl_released=true, drive_scl, drive_sda;
+static bool hold_scl;
+static int held_clocks, pulses, stops, stretch_on_pulse, stretch_ticks;
+static void esp_rom_delay_us(int us) { now+=us; }
+static int gpio_get_level(int pin) {
+    if(pin==CONFIG_MOTION_SDA) return sda_released && !held_clocks;
+    assert(pin==CONFIG_MOTION_SCL);
+    if(stretch_ticks>0){stretch_ticks--;return 0;}
+    return scl_released && !hold_scl;
+}
+static int gpio_set_direction(int pin,int mode) {
+    assert(!created && mode==GPIO_MODE_INPUT);
+    if(pin==CONFIG_MOTION_SCL){scl_released=true;drive_scl=false;}
+    else {assert(pin==CONFIG_MOTION_SDA);sda_released=true;drive_sda=false;}
+    return ESP_OK;
+}
+static int gpio_set_level(int pin,int level) {
+    assert(!created && !attached);
+    if(pin==CONFIG_MOTION_SDA) {
+        assert(drive_sda||level);
+        if(!level)assert(!scl_released);
+        if(!sda_released && level){
+            assert(gpio_get_level(CONFIG_MOTION_SCL));
+            stops++;
+        }
+        sda_released=level;
+    } else {
+        assert(pin==CONFIG_MOTION_SCL && (drive_scl||level));
+        if(!scl_released && level && sda_released) {
+            pulses++;
+            if(held_clocks>0)held_clocks--;
+            if(stretch_on_pulse==pulses)stretch_ticks=600;
+        }
+        scl_released=level;
+    }
+    return ESP_OK;
+}
 static int gpio_config(const gpio_config_t *pins) {
     assert(!created && !attached);
     if(fail_gpio)return ESP_ERR_TIMEOUT;
     assert(pins->pin_bit_mask==((1ULL<<17) | (1ULL<<16)));
-    assert(pins->mode==GPIO_MODE_INPUT && pins->pull_up_en==1);
+    assert(pins->pull_up_en==1 && sda_released && scl_released);
+    assert(pins->mode==GPIO_MODE_INPUT||pins->mode==GPIO_MODE_INPUT_OUTPUT_OD);
+    drive_sda=drive_scl=(pins->mode==GPIO_MODE_INPUT_OUTPUT_OD);
     return ESP_OK;
 }
-static int gpio_get_level(int pin) { return pin==CONFIG_MOTION_SDA; }
 static int i2c_new_master_bus(const i2c_master_bus_config_t *cfg, void **bus) {
     assert(cfg->sda_io_num==17 && cfg->scl_io_num==16);
     assert(!created);
+    assert(!drive_scl && !drive_sda && !hold_scl && !held_clocks);
     if(fail_new)return ESP_ERR_TIMEOUT;
     created=true;
     *bus=map;
@@ -105,7 +145,7 @@ static int i2c_master_transmit_receive(void *dev,const uint8_t *reg,size_t n,voi
 static int i2c_master_transmit(void *dev,const uint8_t *bytes,size_t n,int timeout) {
     assert(dev==map && exists && timeout==20);
     assert(n==2 && bytes[0]==0x61 && bytes[1]==6);
-    assert(!writes || now-last_write>=5000000);
+    assert(!writes || now-last_write>=1000000);
     last_write=now;
     ++writes;
     return fail_write?ESP_ERR_NOT_FOUND:ESP_OK;
@@ -140,7 +180,7 @@ static unsigned diagnostic(const char *key) {
 }
 
 // A single missed probe after switching modes should just defer the first
-// sample. It must not force another configuration write and its 5 s guard.
+// sample. It must not force another configuration write.
 static void check_settle(bool timeout) {
     char diag[218];
     int initial=resets, configured=writes, before=calls, probed=probes;
@@ -215,28 +255,24 @@ static void check_startup(void) {
     int16_t expected[]={8192,-8192,8192,-8192,9000,0,-9000};
     assert(!memcmp(expected,out+18,14));
 
-    // Force recovery inside the previous write guard. A failed write must
-    // itself restart that guard, independently of fast setup retries.
+    // Each write may have reached the sensor even if its ACK was lost.
+    // Successful sampling clears the backoff for a new loss.
     int sda_high, scl_high;
     assert(sensor_recover(&sda_high,&scl_high)==0);
-    assert(sda_high==16 && scl_high==0 && !strcmp(sensor_mode(),"wait"));
-    no_sample(false);
-    now=last_write+4999999;
-    no_sample(false);
-    assert(writes==1);
+    assert(sda_high==16 && scl_high==16 && !strcmp(sensor_mode(),"wait"));
     fail_write=1;
-    now++;
-    no_sample(true);
-    assert(writes==2 && !strcmp(sensor_mode(),"failed"));
-    fail_write=0;
-    for(int i=1;i<500;i++) {
-        now+=10000;
+    const int guard[]={1,2,4,5,5};
+    for(int i=0;i<5;i++) {
+        no_sample(true);
+        assert(writes==2+i && !strcmp(sensor_mode(),"failed"));
+        now=last_write+guard[i]*1000000-1;
         no_sample(false);
-        assert(writes==2);
+        assert(writes==2+i);
+        now++;
     }
-    now+=10000;
+    fail_write=0;
     no_sample(false);
-    assert(writes==3);
+    assert(writes==7);
     check_settle(true);
     puts("PASS   identity, preflight, 40 ms retries, 1 s settle, failed write guard, manual recovery, attitude and raw axes");
 }
@@ -452,7 +488,7 @@ static void check_recovery(void) {
     now+=6000000;
     int initial=resets, configured=writes, first_probe=0;
     // Disconnect for 10 s at 50 Hz and plug back in, without any command.
-    // Allow up to 1 s to detect the return plus 1 s to settle.
+    // Allow up to 200 ms to detect the return plus 1 s to settle.
     for(int us=-20000;us<=12020000;us+=20000,now+=20000){
         motion_sample_t f={.us=now},delivered;
         exists=us<0 || us>=10000000;
@@ -464,10 +500,10 @@ static void check_recovery(void) {
         if(us==300000)assert(!strcmp(sensor_status(),"error"));
         assert(resets==initial+(us>=320000));
         if(us==1000000)first_probe=probes;
-        if(us==9000000)assert(probes-first_probe==8);
+        if(us==9000000)assert(probes-first_probe==40);
         if(us<10000000)assert(writes==configured);
         if(us>=11000000)assert(writes==configured+1);
-        if(us<0 || us>=12000000)assert(ok);
+        if(us<0 || us>=11200000)assert(ok);
         if(ok) {
             assert(us<0 || (us>=11000000 && now-last_write>=1000000));
             assert(f.axes[0]==map[4]);
@@ -481,7 +517,7 @@ static void check_recovery(void) {
     }
     ready();
     assert(clock.stats.ok>=3 && clock.stats.fail && clock.stats.idle);
-    puts("PASS   10 s unplug, 1 Hz probe backoff, persistent USB/BLE subscriptions and sequence gaps");
+    puts("PASS   10 s unplug, return within 1.2 s, persistent USB/BLE subscriptions and sequence gaps");
 }
 
 static void check_retry(void) {
@@ -539,16 +575,126 @@ static void check_setup_timeout(void) {
         no_sample(false);
         now++;
         no_sample(false);
-        assert(resets==initial+phase+1 && writes==configured+1);
+        assert(resets==initial+phase+1 && writes==configured+phase+1);
         now+=1000000;
     }
-    now=last_write+5000000;
-    no_sample(false);
     assert(writes==configured+2);
-    now+=1000000;
     assert(sensor_poll(out));
     ready();
     puts("PASS   persistent preflight and post-settle probe timeout backoff");
+}
+
+static void check_line_recovery(void) {
+    int before=writes, seen=probes;
+    int sda,scl;
+    hold_scl=true;
+    assert(sensor_recover(&sda,&scl)==ESP_ERR_TIMEOUT);
+    assert(sda==16 && !scl && !created && !drive_scl && !drive_sda);
+    assert(!pulses && !stops && !strcmp(stage,"scl_low"));
+    // Poll detached wires without allocating a controller or writing to them.
+    for(int i=0;i<3;i++){
+        now+=199999;
+        no_sample(false);
+        now++;
+        int64_t start=now;
+        no_sample(true);
+        assert(now-start<=5100 && !created && !pulses && !stops);
+    }
+    hold_scl=false;
+    held_clocks=10;
+    now+=200000;
+    no_sample(true);
+    assert(!created && pulses==9 && !stops && !strcmp(stage,"sda_low"));
+    assert(!drive_sda && !drive_scl && sda_released && scl_released);
+    // Simulate a stuck clock in the middle of clearing SDA.
+    held_clocks=7;
+    stretch_on_pulse=pulses+2;
+    now+=200000;
+    int64_t start=now;
+    no_sample(true);
+    assert(now-start<=5200 && pulses==11 && !stops && !created);
+    assert(!drive_sda && !drive_scl && sda_released && scl_released);
+    assert(writes==before && probes==seen);
+    stretch_ticks=stretch_on_pulse=0;
+    now+=200000;
+    no_sample(false);
+    assert(pulses==16 && stops==1 && created && attached);
+    assert(writes==before+1 && probes==seen+1);
+    now+=1000000;
+    assert(sensor_poll(out));
+    ready();
+    puts("PASS   low SCL, 9-clock SDA limit, bounded stretching, STOP and automatic reattach");
+}
+
+static void check_blank_preflight(void) {
+    uint8_t version[3];
+    memcpy(version,map+REG_VERSION,3);
+    memset(map+REG_VERSION,0,3);
+    assert(sensor_recover(NULL,NULL)==ESP_OK);
+    int start=resets, old=writes;
+    for(int i=0;i<=50;i++,now+=40000){
+        no_sample(true);
+        assert(writes==old && resets==start && rebuild_pending==(i==50));
+    }
+    // An ACK with blank data must not cause a write even after a rebuild.
+    now+=960000;
+    no_sample(true);
+    assert(resets==start+1 && writes==old);
+    memcpy(map+REG_VERSION,version,3);
+    now+=40000;
+    no_sample(false);
+    assert(writes==old+1);
+    now+=1000000;
+    fail_reg=REG_ACCEL;
+    no_sample(true);
+    assert(strcmp(sensor_status(),"ready"));
+    fail_reg=0;
+    now+=20000;
+    assert(sensor_poll(out) && writes==old+1);
+    ready();
+    puts("PASS   blank preflight recovers, no unverified writes or ready before first valid sample");
+}
+
+static void check_nack_with_stuck_line(void) {
+    assert(sensor_recover(NULL,NULL)==ESP_OK);
+    int before=writes, seen=pulses;
+    exists=0;
+    held_clocks=3;
+    for(int i=0;i<9;i++,now+=40000)no_sample(true);
+    assert(rebuild_pending && writes==before);
+    exists=1;
+    no_sample(false);
+    assert(writes==before+1 && pulses==seen+3);
+    now+=1000000;
+    assert(sensor_poll(out));
+    ready();
+    puts("PASS   a stuck wire overrides the absent-device NACK backoff");
+}
+
+static void check_rapid_replug(void) {
+    for(int cycle=0;cycle<8;cycle++) {
+        const int period=cycle%2 ? 20000 : 10000;
+        int old=writes;
+        exists=0;
+        for(int t=0;t<=300000;t+=period) {
+            now+=period;
+            no_sample(true);
+        }
+        // Replug just before teardown, well inside the old five-second guard.
+        exists=1;
+        held_clocks=cycle+1;
+        int prior=pulses, prior_stops=stops;
+        now+=period;
+        no_sample(false);
+        assert(pulses==prior+cycle+1 && stops==prior_stops+1);
+        assert(writes==old+1 && !strcmp(stage,"settle"));
+        now+=999999;
+        no_sample(false);
+        now++;
+        assert(sensor_poll(out));
+        ready();
+    }
+    puts("PASS   eight rapid 50/100 Hz unplug cycles, no stale cooldown after valid data");
 }
 
 int main(void) {
@@ -562,4 +708,8 @@ int main(void) {
     check_recovery();
     check_retry();
     check_setup_timeout();
+    check_line_recovery();
+    check_blank_preflight();
+    check_nack_with_stuck_line();
+    check_rapid_replug();
 }

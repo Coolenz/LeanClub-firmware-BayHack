@@ -165,6 +165,7 @@ static bool transmit(bool ble)
 static void ble_sender(void *arg)
 {
     for (;;) {
+        link_ble_tick();
         // A command reply and a fragmented notification must never interleave.
         xSemaphoreTake(ble_lock, portMAX_DELAY);
         bool sent = transmit(true);

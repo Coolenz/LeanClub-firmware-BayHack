@@ -53,6 +53,25 @@ class ReaderTest(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.run_reader([(5, b'')])
 
+    def test_lost_info_and_stream_request_retry_without_resetting_the_feed(self):
+        hello = b'INFO MotionLab 1.2.5 missing 17 16 ota_0 1 0 V2'
+        rows = [(1, b''), (.2, hello), (.1, hello), (1, b'S missing'),
+                (.2, b'T hz=50'), (0, b'OK 2'), (20, b''), (1, b'M2 resumed'),
+                (0, lab_usb.serial.SerialException('disconnected'))]
+        with self.assertRaises(lab_usb.serial.SerialException):
+            self.run_reader(rows)
+        self.assertEqual(self.output.getvalue().splitlines(),
+                         [hello.decode(), 'T hz=50', 'M2 resumed'])
+        self.assertEqual([c.args[0] for c in self.port.write.call_args_list],
+                         [b'\nSTOP\nINFO\n', b'\nINFO\n', b'STREAM 2\n', b'STREAM 2\n', b'STOP\n'])
+
+    def test_legacy_frames_do_not_confirm_v2(self):
+        with self.assertRaises(TimeoutError):
+            self.run_reader([(0, b'INFO MotionLab 1.2.5 ready 17 16 ota_0 1 0 V2'),
+                             (1, b'M old'), (1, b'S ready'), (2, b'M old')])
+        self.assertEqual(self.output.getvalue(), '')
+        self.assertEqual([c.args[0] for c in self.port.write.call_args_list].count(b'STREAM 2\n'), 3)
+
 
 if __name__ == '__main__':
     unittest.main()

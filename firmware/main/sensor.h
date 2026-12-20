@@ -25,6 +25,6 @@ const char *sensor_status(void); // "missing", "ready" or "error"
 const char *sensor_mode(void);
 // Use the most recent register bytes when ready. Otherwise diagnose the bus directly.
 void sensor_diagnostics(char *out, size_t capacity);
-// Release both lines, then reattach the bus. Non-null counters request the
-// manual line test. The sampler skips the line test during auto-recovery.
+// Release and check both lines before reattaching. Non-null counters request
+// additional passive measurements before trying to clear a stuck data line.
 esp_err_t sensor_recover(int *sda_high, int *scl_high);

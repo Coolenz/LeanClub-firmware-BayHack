@@ -3,6 +3,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const {getEventListeners} = require('node:events');
 const {createHash, createHmac} = require('node:crypto');
 const {existsSync, readFileSync} = require('node:fs');
 const {resolve} = require('node:path');
@@ -209,8 +210,10 @@ function fixture() {
 // offsets and BLE proof separately, using node:crypto instead of WebCrypto.
 async function connect(t,type,{mtu=20,fault='',modern=false,idem=false,lean=false}={}) {
   const ble = type==='ble';
-  const state = {commands:[],frames:[],statuses:[],lost:0,maxWrite:0,received:[],completed:false};
-  let outgoing='', usb, notify, disconnected, subscribed=false, size, sha, offset, challenge, nonceIndex=0;
+  const state = {commands:[],frames:[],statuses:[],lost:0,maxWrite:0,received:[],completed:false,
+    requests:0,opens:0,discoveries:0,disconnects:0};
+  let outgoing='', usb, subscribed=false, size, sha, offset, challenge, nonceIndex=0;
+  const tx=Object.assign(new EventTarget(),{async startNotifications(){subscribed=true}});
   function reply(text) {
     const data = Buffer.from(text+'\n');
     for(let i=0;i<data.length;){
@@ -218,7 +221,8 @@ async function connect(t,type,{mtu=20,fault='',modern=false,idem=false,lean=fals
       const fragment=data.subarray(i,i+n);
       if (ble) {
         assert.ok(subscribed);
-        notify({target:{value:new DataView(fragment.buffer,fragment.byteOffset,n)}});
+        tx.value=new DataView(fragment.buffer,fragment.byteOffset,n);
+        tx.dispatchEvent(new Event('characteristicvaluechanged'));
       } else usb.enqueue(fragment);
       i+=n;
     }
@@ -226,6 +230,7 @@ async function connect(t,type,{mtu=20,fault='',modern=false,idem=false,lean=fals
   function handle(line) {
     const [cmd,a,b,c] = line.split(' ');
     state.commands.push(cmd);
+    if(fault==='lostHandshake'&&['INFO','STREAM'].includes(cmd)&&state.commands.filter(c=>c===cmd).length===1)return;
     switch(cmd) {
       case 'INFO':
         return reply('boot log\r\nS missing\nINFO MotionLab 1.2.3 missing '+(modern?'17 16':'5 4')+' ota_0 1 '+(ble?mtu:0)+(modern?' V2':'')+(idem?' IDEM1 BLOCK=96':'')+(lean?' PROJECT=leanclub_lab LEAN_OTA':''));
@@ -281,51 +286,88 @@ async function connect(t,type,{mtu=20,fault='',modern=false,idem=false,lean=fals
   }
   async function write(value) {
     if(ble) assert.ok(value.length<=mtu);
+    if(fault==='busyRx' && !state.rejectedDelimiter){
+      assert.equal(Buffer.from(value).toString(),'\n');
+      state.rejectedDelimiter=true;
+      throw new DOMException('previous session closing','NetworkError');
+    }
     state.maxWrite=Math.max(state.maxWrite,value.length);
     outgoing+=Buffer.from(value).toString('ascii');
     const lines=outgoing.split('\n');
     outgoing=lines.pop();
     for(const line of lines) if(line) handle(line);
   }
-  const device = {
-    addEventListener(event,cb){assert.equal(event,'gattserverdisconnected');disconnected=cb},
+  const device = Object.assign(new EventTarget(),{
     gatt:{
       connected:false,
-      async connect(){this.connected=true;return this},
-      async getPrimaryService(id){assert.equal(id,uuid(1));return this},
+      async connect(){
+        if(++state.opens===1&&fault==='busyGatt')throw new DOMException('busy','NetworkError');
+        this.connected=true;return this;
+      },
+      async getPrimaryService(id){
+        assert.equal(id,uuid(1));
+        if(++state.discoveries===1&&fault==='discovery')throw new DOMException('not ready','NotFoundError');
+        return this;
+      },
       async getCharacteristic(id) {
         if(id===uuid(2)) return {writeValueWithResponse:write};
         assert.equal(id,uuid(3));
-        return {
-          addEventListener(event,cb){assert.equal(event,'characteristicvaluechanged');notify=cb},
-          async startNotifications(){subscribed=true}
-        };
+        return tx;
       },
-      disconnect(){this.connected=false;disconnected()}
+      disconnect(){
+        state.disconnects++;
+        this.connected=false;
+        device.dispatchEvent(new Event('gattserverdisconnected'));
+      }
     }
-  };
+  });
+  const port=Object.assign(new EventTarget(),{
+    async open(opts){
+      assert.equal(opts.baudRate,115200);
+      state.opens++;
+      if(this.readable.locked||(state.opens===1&&fault==='busyPort'))throw new DOMException('port busy','InvalidStateError');
+    },
+    readable:new ReadableStream({start(controller){usb=controller}}),
+    writable:new WritableStream({write}),
+    async close(){
+      state.portClosed=true;
+      state.lockedAtClose=this.readable.locked||this.writable.locked;
+    }
+  });
   const fake = ble ? {bluetooth:{async requestDevice(opts) {
+    state.requests++;
     assert.deepEqual(opts.filters,[{services:[uuid(1)]}]);
     return device;
   }}} : {serial:{async requestPort(opts) {
+    state.requests++;
     assert.deepEqual(opts.filters,[{usbVendorId:0x303a,usbProductId:0x1001}]);
-    return {
-      async open(opts){assert.equal(opts.baudRate,115200)},
-      readable:new ReadableStream({start(controller){usb=controller}}),
-      writable:new WritableStream({write}),
-      async close(){state.portClosed=true}
-    };
+    return port;
   }}};
   const previous = Object.getOwnPropertyDescriptor(globalThis,'navigator');
   Object.defineProperty(globalThis,'navigator',{value:fake,configurable:true});
   const link = new DeviceLink(f=>state.frames.push(f),s=>state.statuses.push(s),()=>state.lost++);
+  if(fault==='lostHandshake')link.retry.ackMs=15;
   t.after(async()=>{
     try {await link.close()} finally {Object.defineProperty(globalThis,'navigator',previous)}
   });
   const info = await link.open(type);
   assert.deepEqual(info,{version:'1.2.3',status:'missing',sda:modern?'17':'5',scl:modern?'16':'4',slot:'ota_0',ble:true});
   assert.deepEqual(state.statuses,['missing']);
-  return {link,state,reply,drop:()=>ble?device.gatt.disconnect():usb.close()};
+  return {link,state,reply,drop:()=>ble?device.gatt.disconnect():port.dispatchEvent(new Event('disconnect'))};
+}
+
+for(const [type,fault] of [['usb','busyPort'],['ble','busyGatt'],['ble','discovery'],['ble','busyRx']]) {
+  test(type+' retries '+fault+' on the selected device without closing a live connection', async t=>{
+    const {link,state}=await connect(t,type,{fault,modern:true});
+    assert.equal(state.requests,1);
+    assert.equal(state.opens,['discovery','busyRx'].includes(fault)?1:2);
+    if(fault==='busyRx')assert.equal(state.rejectedDelimiter,true);
+    if(fault==='discovery')assert.equal(state.discoveries,2);
+    assert.equal(state.disconnects,0);
+    assert.equal(state.lost,0);
+    assert.equal(link.protocol,2);
+    assert.deepEqual(state.commands,['INFO','STREAM']);
+  });
 }
 
 test('BLE duplicate open, negotiated block size, lost ACK and late duplicate',async t=>{
@@ -355,7 +397,56 @@ test('BLE retry budget applies only to advertised safe commands',async()=>{
   assert.deepEqual(writes.map(x=>x.trim()),['STREAM 2','STREAM 2','STREAM 2','END']);
 });
 
+test('INFO retries have a fixed limit and stop immediately on explicit rejection',async()=>{
+  const link=new DeviceLink();
+  const writes=[];
+  link.retry={ackMs:5,retries:2};
+  link.write=async line=>writes.push(line.trim());
+  await assert.rejects(link.ask('INFO','INFO MotionLab '),/未响应/);
+  assert.deepEqual(writes,['INFO','INFO','INFO']);
+  link.write=async line=>{writes.push(line.trim());link.feed(Buffer.from('ERR busy\n'))};
+  await assert.rejects(link.ask('INFO','INFO MotionLab '),/ERR busy/);
+  assert.equal(writes.length,4);
+});
+
 for(const type of ['usb','ble']) {
+  test(type+' failed second connection never closes the active one',async t=>{
+    const {link,state}=await connect(t,type);
+    const other=new DeviceLink();
+    await assert.rejects(other.open(type),{name:'InvalidStateError'});
+    assert.equal(state.requests,2);
+    assert.equal(state.opens,type==='usb'?4:1);
+    assert.equal(state.disconnects,0);
+    assert.ok(!state.portClosed);
+    assert.ok(!link.closed);
+    assert.equal(state.lost,0);
+  });
+  test(type+' recovers from first lost INFO and STREAM replies',async t=>{
+    const {link,state}=await connect(t,type,{modern:true,fault:'lostHandshake'});
+    assert.deepEqual(state.commands,['INFO','INFO','STREAM','STREAM']);
+    assert.equal(link.protocol,2);
+    assert.equal(state.requests,1);
+  });
+  test(type+' physical disconnect removes old listeners, closes once and ignores stale data',async t=>{
+    const {link,state,drop,reply}=await connect(t,type);
+    drop();
+    await link.close();
+    assert.equal(state.lost,1);
+    if(type==='ble'){
+      assert.equal(getEventListeners(link.device,'gattserverdisconnected').length,0);
+      assert.equal(getEventListeners(link.tx,'characteristicvaluechanged').length,0);
+      reply('S error');
+      assert.equal(state.disconnects,1);
+    }else{
+      assert.equal(getEventListeners(link.port,'disconnect').length,0);
+      assert.ok(state.portClosed);
+      assert.equal(state.lockedAtClose,false);
+    }
+    link.feed(Buffer.from('S ready\n'));
+    assert.deepEqual(state.statuses,['missing']);
+    await assert.rejects(link.open(type),/断开/);
+    assert.equal(state.requests,1);
+  });
   test(type+' V2 handshake switches only after OK, handles split packets and status lines',async t=>{
     const {link,state}=await connect(t,type,{modern:true});
     assert.deepEqual(state.commands,['INFO','STREAM']);

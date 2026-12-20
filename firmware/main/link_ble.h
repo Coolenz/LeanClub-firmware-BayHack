@@ -7,6 +7,8 @@
 
 // Call once after NVS and the application's receive queue are initialized.
 esp_err_t link_ble_start(void);
+// Call from the BLE sender before taking the TX mutex. Queueing can block.
+void link_ble_tick(void);
 unsigned link_ble_payload(void);
 bool link_ble_ready(void);  // The peer has enabled TX notifications.
 
