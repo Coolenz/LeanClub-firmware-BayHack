@@ -88,7 +88,7 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 </style>
 <header><nav><img src="mark.svg" width="36" alt=""><strong>MotionLab</strong><span>手腕 IMU 采集</span>
 <button id="analysisTab" aria-expanded="false">动作分析</button>
-<a href="http://127.0.0.1:8766/bay-hack/simulation/fusion_showcase/" target="_blank" rel="noopener">3D 体验</a>
+<a id="trainingLink" href="/train/" target="_blank" rel="noopener">手环训练</a>
 <span id="status">手表未连接</span><button id="ble">连接蓝牙</button><button id="usb">连接 USB</button><button hidden id="disconnect">断开连接</button></nav></header>
 <main>
 <aside>
@@ -122,6 +122,10 @@ nav{gap:7px}nav>span:first-of-type{display:none}
 <iframe title="动作分析" id="analysisFrame" hidden style="width:100%;height:calc(100dvh - 82px);border:0"></iframe>
 <script>
 (()=>{
+ // A previous desktop server may still be serving this HTML after a source update.
+ if(location.port==='8767')fetch('/train/').then(r=>{
+   if(r.status===404)document.getElementById('trainingLink').href='http://127.0.0.1:8766/bay-hack/simulation/fusion_showcase/';
+ }).catch(()=>{});
  const tab=document.getElementById('analysisTab'),frame=document.getElementById('analysisFrame');
  function show(open){
    const source='motion_lab.html'+location.hash.slice('#analysis'.length);

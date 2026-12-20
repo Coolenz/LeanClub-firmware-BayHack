@@ -1,637 +1,342 @@
-import { model, bind, pose, draw, reset } from '../studio/scene.js';
-import * as THREE from 'three';
+import {Recorder} from './recorder.js';
+import {wave,spatial} from './plot.js';
 
-const $ = id => document.getElementById(id);
-const G = 9.80665, D2R = Math.PI / 180, R2D = 180 / Math.PI;
-const fmt = (v, n = 3) => Array.isArray(v) ? v.map(x => (+x).toFixed(n)).join(' ') : '—';
-const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const $=id=>document.getElementById(id);
+const supported=new Set([...$('exercise').options].map(x=>x.value));
+supported.add('器械推胸');
+const recorder=new Recorder(update);
+let preview=[],captured=[],previous=null,firstUs,processedID=null,busy=false,request=0;
+let result=null,historyMode=false,viewID=null,postError='',uiError='',scheduled=false;
+let rep=null,index=0,playing=false,continuous=false,playBase=0,yaw=.68,pitch=.38;
+let rig,basic=false,rigError=false,requested=false,showRig=true,drawn=null,drawKey='';
+async function useSkeleton(){
+  if(basic){rigError=true;invalidate();return;}
+  basic=true;rig=null;drawn=null;
+  const canvas=$('avatar').cloneNode(false);
+  $('avatar').replaceWith(canvas);
+  try{
+    const {createSkeleton}=await import('./plot.js');
+    rig=createSkeleton(canvas);
+  }catch{rigError=true;}
+  invalidate();
+}
+async function initRig(){
+  if(requested)return;
+  requested=true;
+  try{
+    if(!document.createElement('canvas').getContext('webgl2'))return useSkeleton();
+    const {createRig}=await import('./avatar.js');
+    rig=await createRig($('avatar'));
+    $('avatar').addEventListener('webglcontextlost',useSkeleton,{once:true});
+  }catch{await useSkeleton();}
+  invalidate();
+}
+function renderRig(meta){
+  const active=Boolean(rep && showRig && rig && !rigError);
+  $('avatar').hidden=!active;
+  $('trajectory').classList.toggle('inset',active);
+  $('view').disabled=!rig||rigError;
+  setText('view',active?'只看轨迹':'查看人偶');
+  if(!rep){drawn=null;return;}
+  if(!active){
+    setText('fitNote',rigError?'人偶资源或 WebGL 不可用，保留三维轨迹':rig?'手环单次相对位移':'正在加载人偶…');
+    return;
+  }
+  const key=[index,yaw,pitch,panel.clientWidth,panel.clientHeight].join();
+  if(drawn===rep && key===drawKey)return;
+  try{
+    const gap=rig.draw(rep,index,meta.exercise,meta.wrist,yaw,pitch);
+    if(!Number.isFinite(gap))throw Error('佩戴点无效');
+    setText('fitNote','白点为 IMU 估计，橙点为佩戴位 · 相距 '+(gap*100).toFixed(1)+' cm');
+    drawn=rep;drawKey=key;
+  }catch{useSkeleton();}
+}
+const clock=ms=>[Math.floor(ms/60000),Math.floor(ms/1000)%60].map(x=>String(x).padStart(2,'0')).join(':');
 
-/* ============ bay-hack 3D 演示回放 ============ */
-const DEMO_BASE = '../viewer/demo/';
-let catalog = null, capture = null, avatar = null;
-let playMs = 0, playing3d = false, lastNow = performance.now(), dirty3d = true, currentRep = null;
-
-function unpack(entry, raw) {
-  const frames = new Int16Array(raw, 0, entry.frame_count * 9);
-  const residual = new Int8Array(raw, entry.frame_count * 18);
-  const n = entry.duration_ms / 10 + 1;
-  if (residual.length !== 3 * n && !(catalog.schema_version === '1.0.0' && !residual.length))
-    throw new Error('100 Hz 轨迹数据不完整');
-  const ring = new Float32Array(3 * n);
-  for (let i = 0; i < n; i++) {
-    const j = Math.min(Math.floor(i / 4), entry.frame_count - 2);
-    const u = (i - 4 * j) / Math.min(4, n - 1 - j * 4);
-    for (let k = 0; k < 3; k++) {
-      const a = j * 9 + 6 + k;
-      ring[i * 3 + k] = .001 * (frames[a] * (1 - u) + frames[a + 9] * u + (residual[i * 3 + k] ?? 0) * .2);
+function update(s){
+  if(s.frame && s.frame!==previous){
+    previous=s.frame;
+    const current=[s.frame.us/1e6,...s.frame.a];
+    preview.push(current);
+    if(preview.length>2000)preview.shift();
+    if(s.recording && s.frames>captured.length){
+      firstUs??=s.frame.us;
+      captured.push([(s.frame.us-firstUs)/1e6,...s.frame.a]);
     }
   }
-  const rawRing = ring.slice();
-  for (let i = 3; i < ring.length - 3; i++) ring[i] = .8 * rawRing[i] + .1 * (rawRing[i - 3] + rawRing[i + 3]);
-  return { frames, ring };
-}
-
-async function fetchJson(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error('读取失败 ' + url);
-  return r.json();
-}
-async function fetchBin(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error('读取失败 ' + url);
-  return r.arrayBuffer();
-}
-
-let stopAt = null, loadId = 0;
-const trace = $('trace');
-function repDetails(rep,idx) {
-  $('reps').value = idx;
-  $('repTitle').textContent = '第 '+rep.set_index+' 组  /  第 '+rep.rep_index+' 次';
-  const percent = Math.round(100*rep.range_fraction);
-  const out = (rep.concentric_end_ms-rep.start_ms)/1000;
-  const back = (rep.end_ms-rep.eccentric_start_ms)/1000;
-  $('up').textContent = out.toFixed(2)+' s';
-  $('down').textContent = back.toFixed(2)+' s';
-  $('range').textContent = percent+'%';
-  let title = back>out ? '回程比发力慢' : '回程比发力快';
-  let message = '两段相差 '+Math.abs(back-out).toFixed(2)+' 秒。白点标出手环位置，观察它在哪一段移动得更快。';
-  if (Math.abs(back-out)<.1) title='发力和回程接近等时';
-  if (percent<90) {
-    title = '这次幅度偏小';
-    message = '手环只走了参考幅度的 '+percent+'%。切回标准动作，对比两次的折返点。';
-  } else if (rep.midway_pause_s>.15) {
-    title='动作中途有停顿';
-    message='中途停了 '+rep.midway_pause_s.toFixed(2)+' 秒。把播放速度调到 0.5 倍，观察曲线上变平的部分。';
-  } else if (rep.path_rmse_m>.04) {
-    title='轨迹偏离参考线';
-    message='与参考路径的均方根偏差约 '+(rep.path_rmse_m*100).toFixed(1)+' 厘米。旋转人物，看看两条路径在哪里分开。';
+  if(s.id && s.id!==processedID){
+    processedID=s.id;
+    viewID=s.id;
+    if(s.end==='saved') load(s.id,false);
+    refresh(s.id);
   }
-  $('headline').textContent=title;
-  $('takeaway').textContent=message;
-  const {ring}=capture;
-  const first=Math.round(rep.start_ms/10)*3;
-  const values=[];
-  for(let j=first;j<=Math.round(rep.end_ms/10)*3 && j<ring.length;j+=3)
-    values.push(100*Math.hypot(...[0,1,2].map(k=>ring[j+k]-ring[first+k])));
-  const scale = Math.max(1,...values,Math.max(...values)/Math.max(.3,rep.range_fraction));
-  trace.series={values,scale};
+  invalidate();
 }
-function plot(rep) {
-  const {values,scale}=trace.series;
-  const rect=trace.getBoundingClientRect(), w=rect.width,h=rect.height;
-  const dpi=Math.min(2,devicePixelRatio);
-  if(trace.width!==Math.round(w*dpi)||trace.height!==Math.round(h*dpi)){
-    trace.width=Math.round(w*dpi);trace.height=Math.round(h*dpi);
-  }
-  const g=trace.getContext('2d');
-  g.setTransform(dpi,0,0,dpi,0,0);g.clearRect(0,0,w,h);
-  const x=i=>6+(w-12)*i/(values.length-1), y=i=>h-10-(h-20)*values[i]/scale;
-  g.lineWidth=1;g.strokeStyle='#334359';
-  for(let j=0;j<4;j++){
-    const h0=10+(h-20)*j/3;
-    g.beginPath();g.moveTo(6,h0);g.lineTo(w-6,h0);g.stroke();
-  }
-  const peak=Math.round((rep.peak_ms-rep.start_ms)/10);
-  const current=clamp(Math.round((playMs-rep.start_ms)/10),0,values.length-1);
-  for(let [lo,hi,c] of [[0,peak,'#69f2dd'],[peak,values.length-1,'#c7a7ff']]){
-    g.beginPath();
-    for(let i=lo;i<=hi;i++)g.lineTo(x(i),y(i));
-    g.strokeStyle=c;g.lineWidth=2.5;g.stroke();
-    g.lineTo(x(hi),h-10);g.lineTo(x(lo),h-10);g.fillStyle=c+'13';g.fill();
-  }
-  g.beginPath();g.arc(x(current),y(current),4.5,0,2*Math.PI);g.fillStyle='#fff';g.fill();
-  $('distance').textContent=values[current].toFixed(1)+' cm';
+function invalidate(){
+  if(!scheduled){scheduled=true;requestAnimationFrame(render);}
 }
-function single(index) {
-  const rep=capture.analysis.reps[index];
-  $('syncPose').checked=false;
-  playMs=rep.start_ms;
-  stopAt=rep.end_ms;
-  dirty3d=true;
-  setPlaying3d(true);
+function setText(id,value){
+  if($(id).textContent!==String(value))$(id).textContent=value;
 }
-$('once').onclick=()=>{
-  if(stopAt!==null && playing3d){setPlaying3d(false);return;}
-  if(stopAt!==null){setPlaying3d(true);return;}
-  single(Number($('reps').value));
-};
-$('contrast').onclick=()=>{
-  $('condition').value=capture.condition==='standard'?'incomplete_range':'standard';
-  loadCapture(false,true);
-};
-$('reps').onchange=()=>single(Number($('reps').value));
-trace.onclick=e=>{
-  if(!currentRep)return;
-  $('syncPose').checked=false;
-  stopAt=null;setPlaying3d(false);
-  playMs=currentRep.start_ms+clamp((e.offsetX-6)/(trace.clientWidth-12),0,1)*(currentRep.end_ms-currentRep.start_ms);
-  dirty3d=true;
-};
-$('wear').onclick=()=>$('device').showModal();
-window.addEventListener('resize',()=>dirty3d=true);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){setPlaying3d(false);if(synthTimer)stopSynthetic('已暂停');}});
-
-async function loadCapture(keepTime = false, compare = false) {
-  if (!catalog) return;
-  const token=++loadId;
-  stopAt=null;setPlaying3d(false);
-  $('syncPose').checked=false;
-  for(const id of ['once','contrast','reps','play','rewind','seek'])$(id).disabled=true;
-  const action = $('action').value, condition = $('condition').value;
-  const side = $('side').value, gender = $('gender').value;
-  const entry = catalog.captures.find(c => c.exercise_code === action && c.condition === condition && c.side === side && c.sample === 1)
-    || catalog.captures.find(c => c.exercise_code === action && c.condition === condition && c.side === side);
-  if (!entry) { $('load').textContent = '找不到对应的演示数据'; $('load').hidden = false; return; }
-  $('load').hidden = false; $('load').textContent = '正在加载三维人物与轨迹…';
-  try {
-    const body = await model(gender);
-    if(token!==loadId)return;
-    const [analysis, raw] = await Promise.all([
-      fetchJson(DEMO_BASE + entry.stem + '.json'),
-      fetchBin(DEMO_BASE + entry.stem + '.bin')]);
-    if(token!==loadId)return;
-    avatar=body;
-    if (entry.capture_id !== analysis.capture_id) throw new Error('回放数据不匹配');
-    capture = { ...entry, analysis, ...unpack(entry, raw) };
-    const link=document.querySelector('aside a');
-    const matched=action!=='seated_cable_row';
-    link.href=document.querySelector('nav a').href+(matched?'#'+action:'');
-    link.textContent=matched?'看同类动作实测':'查看实测动作库';
-    bind(avatar, capture);
-    currentRep = null;
-    $('reps').replaceChildren(...analysis.reps.map((r,i)=>new Option('第 '+r.set_index+' 组 · 第 '+r.rep_index+' 次',i)));
-    $('contrast').textContent=condition==='standard'?'对比幅度不足':'对比标准动作';
-    for(const id of ['once','contrast','reps','play','rewind','seek'])$(id).disabled=false;
-    $('total').textContent = fmtTime(capture.duration_ms);
-    $('seek').max = capture.duration_ms;
-    if (!keepTime) {
-      const rep = analysis.reps[0];
-      playMs = rep ? rep.start_ms + (rep.concentric_end_ms - rep.start_ms) * .72 : 0;
-    }
-    $('load').hidden = true;
-    dirty3d = true;
-    if(compare){
-      const idx=condition==='standard'?0:analysis.reps.reduce((m,r,i,rs)=>r.range_fraction<rs[m].range_fraction?i:m,0);
-      single(idx);
-    }
-    render3d(true);
-  } catch (e) {
-    if(token!==loadId)return;
-    console.error(e);
-    $('load').textContent = '无法加载人物或轨迹，请检查本机 bay-hack 资源。';
-    $('load').hidden = false;
-  }
+function setError(message){
+  $('error').hidden=!message;
+  setText('error',message||'');
 }
-
-function fmtTime(ms) {
-  ms = Math.max(0, ms || 0);
-  return String(Math.floor(ms / 60000)).padStart(2, '0') + ':' +
-    String(Math.floor(ms / 1000) % 60).padStart(2, '0') + '.' + Math.floor(ms / 100) % 10;
-}
-
-function render3d(force = false) {
-  if (!capture) return;
-  const reps = capture.analysis.reps;
-  const idx = Math.max(0, reps.findLastIndex(r => r.start_ms <= playMs));
-  const rep = reps[idx] || reps[0];
-  if (!rep) return;
-  const idle = playMs < rep.start_ms || playMs > rep.end_ms;
-  const pause = (rep.pauses_ms || []).some(([s, e]) => playMs >= s && playMs <= e);
-  const lowering = playMs >= rep.eccentric_start_ms;
-  const phase = idle ? '准备' : pause ? '中途停顿' : lowering ? '放下' : playMs >= rep.concentric_end_ms ? '停在顶部' : '用力抬起';
-  $('eyebrow').textContent = '模拟 · 第 '+rep.rep_index+' 次';
-  $('phase').textContent = idle?'准备':capture.exercise_code==='seated_cable_row'&&!pause?(lowering?'向前还原':'向后拉'):phase;
-  $('phase').style.color = lowering ? '#d5b9ff' : '#67fcff';
-  $('seek').value = playMs;
-  $('time').textContent = fmtTime(playMs);
-  if (currentRep !== rep || force) {
-    currentRep = rep;
-    repDetails(rep,idx);
-    const score = capture.analysis.scoring?.reps?.[idx];
-    $('scoreChip').textContent = score ? `模拟评分 ${score.score.toFixed(1)}` : '评分 —';
-  }
-  plot(rep);
-  const heat = !idle && !pause ? (lowering ? .58 : .96) : 0;
-  pose(playMs, rep, heat, true, true);
-  draw();
-  dirty3d = false;
-}
-
-function setPlaying3d(v) {
-  playing3d = v;
-  $('once').textContent=stopAt===null?'▶  体验一次':v?'暂停回放':'继续回放';
-  $('play').textContent = v ? 'Ⅱ' : '▶';
-  $('play').setAttribute('aria-pressed', String(v));
-  lastNow = performance.now();
-}
-
-/* ============ MotionLab 融合会话（架构契约） ============ */
-const session = {
-  active: false, frozen: false, id: null, segmentId: 0,
-  integrity: null, tracker: null, firstUs: null, prevSource: null, prevStill: false,
-  records: [], wave: [], rejects: { crc: 0, malformed: 0 },
-  usedSynthetic: false, usedManual: false,
-  peakCount: 0, lastPeakMs: -1e9, prevGyroNorm: 0, gizmoTick: 0
-};
-
-function updateSourceBadge() {
-  const b = $('sourceBadge');
-  if (session.usedSynthetic && session.usedManual) { b.textContent = '演示和真实数据混在一起了'; }
-  else if (session.usedManual) { b.textContent = '已导入 M2 数据'; }
-  else if (session.usedSynthetic) { b.textContent = '模拟弯举信号'; }
-  else { b.textContent = '等待数据'; }
-  b.classList.toggle('ok', session.usedManual);
-}
-
-/* ============ 姿态指示器（qUsed 实心 / qFusion 线框） ============ */
-let gizmo = null;
-function initGizmo() {
-  const cv = $('gizmo');
-  if (!cv || gizmo) return;
-  const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
-  renderer.setSize(cv.width, cv.height, false);
-  const scene = new THREE.Scene();
-  const cam = new THREE.PerspectiveCamera(42, cv.width / cv.height, .1, 100);
-  cam.position.set(2.4, 1.7, 2.9); cam.lookAt(0, 0, 0);
-  scene.add(new THREE.AxesHelper(0.68));
-  const geo = new THREE.BoxGeometry(.86, .86, .86);
-  const used = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xd8ff4d, transparent: true, opacity: .72 }));
-  const fus = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x54e0d4 }));
-  fus.scale.setScalar(1.22);
-  scene.add(used, fus);
-  gizmo = { renderer, scene, cam, used, fus };
-  updateGizmo([1, 0, 0, 0], [1, 0, 0, 0]);
-}
-function setQuat(obj, q) {
-  if (!q || q.some(v => !Number.isFinite(v))) return;
-  obj.quaternion.set(q[1], q[2], q[3], q[0]).normalize();
-}
-function updateGizmo(qUsed, qFusion) {
-  if (!gizmo) return;
-  setQuat(gizmo.used, qUsed);
-  setQuat(gizmo.fus, qFusion);
-  gizmo.renderer.render(gizmo.scene, gizmo.cam);
-}
-
-function beginSession() {
-  if (session.active) return;
-  session.id = 's' + Math.random().toString(36).slice(2, 8);
-  session.segmentId = 0;
-  session.integrity = new Motion.Integrity();
-  session.tracker = new LeanSolver.Tracker();
-  session.firstUs = null; session.prevSource = null; session.prevStill = false;
-  session.records = []; session.wave = []; session.rejects = { crc: 0, malformed: 0 };
-  session.usedSynthetic = false; session.usedManual = false; updateSourceBadge();
-  session.peakCount = 0; session.lastPeakMs = -1e9; session.prevGyroNorm = 0; session.gizmoTick = 0;
-  $('stPeaks').textContent = '0'; updateGizmo([1, 0, 0, 0], [1, 0, 0, 0]);
-  session.active = true; session.frozen = false;
-  $('btnBegin').disabled = true; $('btnEnd').disabled = false; $('btnReset').disabled = false;
-  $('btnSynthetic').disabled = false; $('btnPush').disabled = false;
-  $('sessionBadge').textContent = '正在接收中';
-  $('events').innerHTML = '<li class="dim">已开始接收，等传感器数据进来…</li>';
-  updateStats();
-}
-
-function endSession() {
-  if (!session.active) return;
-  stopSynthetic('已停止');
-  session.frozen = true;
-  $('btnEnd').disabled = true; $('btnSynthetic').disabled = true; $('btnPush').disabled = true;
-  $('sessionBadge').textContent = `已停止 · 一共收到 ${session.records.length} 帧`;
-  logEvent(`已停止接收，一共收到 ${session.records.length} 帧；想清掉点「清空重来」`);
-}
-
-function resetSession() {
-  stopSynthetic('还没播放');
-  synthIndex=0;session.rejects={crc:0,malformed:0};$('m2text').value='';$('m2file').value='';$('syncPose').checked=false;
-  session.active = false; session.frozen = false; session.id = null;
-  session.integrity = null; session.tracker = null;
-  session.records = []; session.wave = []; session.firstUs = null; session.prevSource = null; session.prevStill = false;
-  session.usedSynthetic = false; session.usedManual = false; updateSourceBadge();
-  session.peakCount = 0; session.lastPeakMs = -1e9; session.prevGyroNorm = 0; session.gizmoTick = 0;
-  $('stPeaks').textContent = '0'; updateGizmo([1, 0, 0, 0], [1, 0, 0, 0]); $('btnExport').disabled = true;
-  $('btnBegin').disabled = false; $('btnEnd').disabled = true; $('btnReset').disabled = true;
-  $('btnSynthetic').disabled = true; $('btnPush').disabled = true;
-  $('sessionBadge').textContent = '还没开始';
-  $('events').innerHTML = '<li class="dim">已经清空，可以重新开始</li>';
-  for (const id of ['vTime', 'vAccel', 'vGyro', 'vQm', 'vQf', 'vQu', 'vLin', 'vQuality']) $(id).textContent = '—';
-  updateStats(); drawWave();
-}
-
-function logEvent(text) {
-  const ul = $('events');
-  const first = ul.querySelector('.dim'); if (first) first.remove();
-  const li = document.createElement('li');
-  li.textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false }) + ' ' + text;
-  ul.prepend(li);
-  while (ul.children.length > 10) ul.lastChild.remove();
-}
-
-function updateStats() {
-  const s = session.integrity?.stats || { frames: 0, missing: 0, gaps: 0, duplicates: 0, outOfOrder: 0 };
-  $('stFrames').textContent = s.frames;
-  $('stMissing').textContent = s.missing;
-  $('stGaps').textContent = s.gaps;
-  $('stDup').textContent = s.duplicates + s.outOfOrder;
-  $('stCrc').textContent = (s.crc || 0) + session.rejects.crc;
-  $('stBad').textContent = (s.malformed || 0) + session.rejects.malformed;
-  $('btnExport').disabled = !session.records.length;
-}
-
-/** push 一条完整 M2 行（'M2 <base64>' 或裸 base64），返回派生帧或 null。 */
-function pushM2(line) {
-  if (!session.active || session.frozen) return null;
-  line = (line || '').trim();
-  if (!line || line.startsWith('#')) return null;
-  const payload = line.startsWith('M2 ') ? line.slice(3).trim() : line;
-  const f = Motion.decode(payload, why => {
-    if (why === 'crc') session.rejects.crc++; else session.rejects.malformed++;
-    logEvent('这一帧没通过：' + (why === 'crc' ? '校验没过，可能是传坏了' : '看不懂这一帧的格式'));
-    updateStats();
-  });
-  if (!f) return null;
-  if (f.us == null) { session.rejects.malformed++; updateStats(); return null; }
-  if (!session.integrity.push(f)) { updateStats(); return null; }
-
-  const out = session.tracker.push(f);
-  if (!out) return null;
-  if (session.firstUs == null) session.firstUs = f.us;
-  const cut = !!out.quality?.cut;
-  if (cut && session.records.length) session.segmentId++;
-  const source = out.quality?.gravitySource || 'fusion';
-  const sourceName = source === 'module' ? '传感器自带算法' : '本机算法';
-  const sourceChanged = session.prevSource != null && session.prevSource !== source;
-  if (sourceChanged) {
-    session.segmentId++;
-    logEvent(`改用${sourceName}的结果了（两种算法不一样时会自动换），从第 ${session.segmentId + 1} 段重新算`);
-  }
-  session.prevSource = source;
-  const qUsed = source === 'module' ? f.q : out.qFusion;
-  // 局部去重力线加速度：R(qUsed)·fBody − [0,0,g]，尖峰时派生值不可信置空
-  let linearLocal = null;
-  if (!out.quality?.spike) {
-    const w = Motion.rotate(qUsed, f.a);
-    linearLocal = [(w[0]) * G, w[1] * G, (w[2] - 1) * G];
-  }
-  const rec = {
-    sessionId: session.id, segmentId: session.segmentId,
-    us: f.us, t_ms: (f.us - session.firstUs) / 1000, seq: f.seq, hz: f.hz,
-    ax: f.a[0] * G, ay: f.a[1] * G, az: f.a[2] * G,
-    gx: f.g[0] * D2R, gy: f.g[1] * D2R, gz: f.g[2] * D2R,
-    qModule: f.q, qFusion: out.qFusion, qUsed,
-    linearLocal_mps2: linearLocal,
-    quality: { ...out.quality, sourceChanged, valid: linearLocal !== null, gravitySource: source }
+function invoke(fn){
+  return async()=>{
+    uiError='';
+    try{await fn();}catch(e){uiError=e.message||'操作失败，请重试';}
+    invalidate();
   };
-  session.records.push(rec);
-  if (session.records.length > 20000) session.records.shift();
-  const gyroNorm = Math.hypot(f.g[0], f.g[1], f.g[2]);
-  const linMag = linearLocal ? Math.hypot(...linearLocal) : null;
-  session.wave.push({ linMag, gyroNorm });
-  if (session.wave.length > 400) session.wave.shift();
-  // 演示峰计数：|ω| 上升沿越过 80 °/s，1100 ms 不应期；切段后重置上升沿基线
-  if (cut) session.prevGyroNorm = gyroNorm;
-  else {
-    if (session.prevGyroNorm < 80 && gyroNorm >= 80 && rec.t_ms - session.lastPeakMs >= 1100) {
-      session.peakCount++; session.lastPeakMs = rec.t_ms;
-      $('stPeaks').textContent = session.peakCount;
+}
+async function json(url){
+  const r=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(40000)});
+  const data=await r.json();
+  if(!r.ok)throw Error(data.error||'记录未找到');
+  return data;
+}
+async function refresh(selected){
+  try{
+    const records=(await json('/history')).filter(m=>m.end==='saved'&&supported.has(m.exercise));
+    $('history').replaceChildren(...records.map(m=>new Option(
+      m.exercise+' · 第 '+m.set+' 组 · '+m.wrist+' · '+new Date(m.started).toLocaleString('zh-CN'),m.id)));
+    if(selected && records.some(m=>m.id===selected))$('history').value=selected;
+    if(!records.length)$('history').add(new Option('还没有可分析的记录',''));
+  }catch{uiError='无法加载采集记录，请确认本机采集服务已启动。';}
+  invalidate();
+}
+function resetResult(){
+  ++request;
+  result=null;rep=null;historyMode=false;viewID=null;postError='';busy=false;playing=false;
+  $('rep').replaceChildren();
+  document.body.classList.remove('expanded');
+}
+function selectRep(i){
+  rep=result?.analysis.reps[i]||null;
+  playing=false;continuous=false;index=rep?rep.xyz.length-1:0;
+  $('rep').selectedIndex=i;
+  $('seek').max=index;
+  if(rep){
+    initRig();
+    setText('reach','峰距 '+(100*rep.reach).toFixed(1)+' cm');
+    setText('offset','回程偏差 '+(100*rep.offset).toFixed(1)+' cm');
+    setText('tempo','用时 '+(rep.end-rep.start).toFixed(2)+' s');
+  }
+  invalidate();
+}
+async function load(id,history){
+  if(!id||recorder.state.recording||recorder.state.saving)return;
+  resetResult();
+  viewID=id;historyMode=history;busy=true;uiError='';
+  const token=request;
+  invalidate();
+  try{
+    const data=await json('/trajectory/'+id);
+    if(token!==request)return;
+    if(data.meta.id!==id)throw Error('回传组号不匹配');
+    result=data;
+    if(history && !$('wrist').value && !recorder.state.connected && !recorder.state.connecting){
+      $('exercise').value=data.meta.exercise==='器械推胸'?'卧推':data.meta.exercise;
+      placement();
     }
-    session.prevGyroNorm = gyroNorm;
+    $('rep').replaceChildren(...data.analysis.reps.map((r,i)=>new Option('第 '+(i+1)+' 次',i)));
+    selectRep(0);
+  }catch(e){if(token===request)postError='原始帧已保存。后处理失败，'+e.message;}
+  finally{if(token===request){busy=false;invalidate();}}
+}
+function placement(){
+  const arm=$('exercise').value==='引体向上';
+  const current=$('wrist').value;
+  const options=arm?['左大臂','右大臂']:['左腕','右腕'];
+  $('wrist').replaceChildren(new Option('请选择',''),...options.map(x=>new Option(x,x)));
+  if(options.includes(current))$('wrist').value=current;
+  invalidate();
+}
+function render(){
+  scheduled=false;
+  const s=recorder.state, locked=s.recording||s.saving;
+  document.body.classList.toggle('recording',s.recording);
+  const label=s.transport==='ble'?'蓝牙':'USB';
+  const data=s.ready&&s.connected;
+  const reviewing=historyMode||!!viewID;
+  const meta=result?.meta;
+  const hasGroup=locked||reviewing;
+  const events=historyMode?(result?.events||[]):s.events;
+  const live=historyMode?(result?events.length:null):s.count;
+  const scan=result?.analysis;
+  const frames=historyMode?(meta?.frames||0):s.frames;
+  const samples=result?.signal||(historyMode?[]:hasGroup?captured:preview);
+  const end=samples.at(-1)?.[0]||0;
+  const ms=historyMode?end*1000:s.ms;
+  const status=s.sensor==='missing'?'未检测到 IMU':s.sensor==='error'?'传感器异常':'等待有效帧';
+  setText('device',s.connecting?'正在连接…':s.connected?label+' · '+(data?s.hz+' Hz':status):'未连接');
+  $('device').className=data?'ready':s.connected?'warn':'';
+  for(const id of ['usb','serial','ble']){
+    $(id).hidden=s.connected||s.connecting;
+    $(id).disabled=locked;
   }
-  if (sourceChanged || cut || (session.gizmoTick++ % 3) === 0) updateGizmo(rec.qUsed, rec.qFusion);
-
-  const q = rec.quality;
-  const flags = [];
-  if (q.gap) flags.push('中间断了一下');
-  if (q.cut) flags.push('断得比较久，重新开始算');
-  if (q.spike) flags.push('数据跳了一下，这帧先不用');
-  if (q.still) flags.push('静止中');
-  if (q.realigned) flags.push('方向已校正');
-  if (q.verticalHold) flags.push('沿用上一帧的速度');
-  const eventFlags = flags.filter(f => f !== '静止中');
-  if (q.still && !session.prevStill) eventFlags.push('静止中');
-  session.prevStill = !!q.still;
-  if (eventFlags.length) logEvent(`第 ${rec.segmentId + 1} 段 · 第 ${rec.seq} 帧：${eventFlags.join('；')}`);
-
-  $('vTime').textContent = `${(rec.t_ms / 1000).toFixed(2)}秒 · 第${rec.seq}帧 · ${rec.hz}次/秒 · 第${rec.segmentId + 1}段`;
-  $('vAccel').textContent = fmt([rec.ax, rec.ay, rec.az]) + ' m/s²';
-  $('vGyro').textContent = fmt([rec.gx, rec.gy, rec.gz]) + ' rad/s';
-  $('vQm').textContent = fmt(rec.qModule, 3);
-  $('vQf').textContent = fmt(rec.qFusion, 3);
-  $('vQu').textContent = sourceName + ' ' + fmt(rec.qUsed, 2);
-  $('vLin').textContent = linearLocal ? fmt(linearLocal) + ' m/s²' : '这帧跳得太厉害，先不用';
-  $('vQuality').textContent = flags.join('；') || (q.valid ? '这帧能用' : '这帧不太靠谱') + ` · ${sourceName}`;
-  updateStats();
-  drawWave();
-  return rec;
-}
-
-/* ============ 合成二头弯举 → M2 编码 ============ */
-function smootherstep(u) { u = clamp(u, 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); }
-function curlPhiDeg(t) {
-  // 约 1 秒静止开场，随后 3.2s/次：向心1.2 顶停0.3 离心1.4 底停0.3
-  const LO = 4, HI = 124;
-  if (t < 1) return LO;
-  const u = (t - 1) % 3.2;
-  if (u < 1.2) return LO + (HI - LO) * smootherstep(u / 1.2);
-  if (u < 1.5) return HI;
-  if (u < 2.9) return HI - (HI - LO) * smootherstep((u - 1.5) / 1.4);
-  return LO;
-}
-function curlPoint(t) {
-  const phi = curlPhiDeg(t) * D2R, L = 0.245;
-  return [0, -L * Math.sin(phi), -L * Math.cos(phi)];
-}
-function crc16(bytes) {
-  let crc = 0xffff;
-  for (const b of bytes) {
-    crc ^= b << 8;
-    for (let i = 0; i < 8; i++) crc = ((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0)) & 0xffff;
+  $('disconnect').hidden=!s.connected&&!(s.connecting&&s.transport==='local');
+  $('disconnect').disabled=locked;
+  setText('disconnect',s.connecting?'取消连接':'断开连接');
+  for(const id of ['exercise','wrist','history','refresh'])$(id).disabled=locked||busy;
+  $('openSet').disabled=locked||busy||!$('history').value;
+  $('retry').hidden=!s.retryable;
+  $('back').hidden=!reviewing||locked||busy;
+  $('record').disabled=!s.recording&&(s.saving||busy||!data||!$('wrist').value);
+  $('record').classList.toggle('stop',s.recording);
+  setText('record',s.recording?'结束并保存':s.saving?'保存中…':busy?'复核中…':reviewing?'开始新一组':'开始采集');
+  const instruction=s.saving?['正在保存原始帧','请保持页面打开，等待写入完成。']:
+    s.recording?[data?'正在采集':'手环数据中断',data?'完成本组后静止约 2 秒，再点「结束并保存」。':'可结束并保存已收到的数据。检查连接和传感器状态。']:
+    busy?['正在进行整组复核','读取已保存的原始帧，逐次解算三维位移。']:
+    s.connecting?['正在识别手环','等待设备回应。']:
+    !s.connected?['先连接你的手环','有线直连点「连接 USB」，也可在 Chrome 或 Edge 中连接蓝牙。']:
+    !data?['设备已连接，'+status,'请检查传感器连接。收到有效数据之前无法录制。']:
+    !$('wrist').value?['选择实际佩戴位置','请按佩戴的身体一侧选择，位置错误会影响结果。']:
+    ['准备好后点击开始','录制开始后先静止约 2 秒，再做一组完整动作。'];
+  setText('step',instruction[0]);setText('hint',instruction[1]);
+  setError(s.error||uiError||postError);
+  setText('source',historyMode?(meta?'历史 · '+meta.exercise+' 第 '+meta.set+' 组 · '+meta.wrist:'历史记录'):
+    hasGroup?s.exercise+' · '+s.wrist+(s.set?' · 第 '+s.set+' 组':''):'本组采集');
+  setText('quality',busy?'整组复核中':historyMode?'原始帧重放':s.recording?'正在录制':s.saving?'正在保存':
+    reviewing?s.message:data?'实时预览 · 尚未录制':'等待手环');
+  $('quality').className=s.recording?'ready':'';
+  setText('liveCount',s.recording||hasGroup&&frames?live??'—':'—');
+  setText('postCount',scan?.count??'—');
+  setText('clock',clock(hasGroup?ms:0));
+  let verdict='结束后自动用本组原始帧复核次数和轨迹。';
+  if(s.recording)verdict='实时计次按发力峰值判断，完整往返以结束后的复核为准。';
+  if(busy)verdict='已写入原始数据，正在解算每次动作。';
+  if(scan)verdict=(historyMode?'按原始帧回算实时计次。':'')+
+    (live==null?'实时计次不可用。':live===scan.count?'两套算法计数一致。':'两套算法相差 '+Math.abs(live-scan.count)+' 次，请复核起始和回程。');
+  if(!historyMode&&s.end==='lost'&&reviewing)verdict='中途断连，已保留收到的原始帧，不按完整组评分。';
+  setText('verdict',verdict);
+  $('download').hidden=!viewID;
+  if(viewID)$('download').href='/raw-set/'+viewID;
+  setText('stats',hasGroup?frames+' 帧 · 已写入 '+(historyMode?frames:s.written)+' · 缺失 '+(meta?.missing??s.missing)+' · 拒收 '+(meta?.rejected??s.rejected):'尚未录制');
+  const shownEvents=hasGroup?events:[];
+  const key=shownEvents.map(e=>e.detectedMs).join();
+  if($('events').dataset.key!==key){
+    $('events').dataset.key=key;
+    $('events').replaceChildren(...shownEvents.map(e=>{
+      const tag=document.createElement('span');tag.textContent=(e.detectedMs/1000).toFixed(2);return tag;
+    }));
+    if(!key)setText('events','—');
+    $('events').scrollTop=$('events').scrollHeight;
   }
-  return crc;
-}
-function encodeM2(f) {
-  const buf = new ArrayBuffer(48), d = new DataView(buf), u8 = new Uint8Array(buf);
-  d.setBigUint64(0, BigInt(f.us), true);
-  d.setUint32(8, f.seq >>> 0, true);
-  d.setUint16(12, f.hz, true);
-  const put = (off, vals, scale) => vals.forEach((v, i) =>
-    d.setInt16(14 + off + 2 * i, clamp(Math.round(v / scale), -32768, 32767), true));
-  put(0, f.a, 16 / 32767);
-  put(6, f.g, 2000 / 32767);
-  put(12, [0, 0, 0], 800 / 32767);
-  put(18, f.q, 1 / 16384);
-  put(26, [0, curlPhiDeg(f.us / 1e6 - (session.firstUs || 0) / 1e6) || 0, 0], .01);
-  d.setUint16(46, crc16(u8.subarray(0, 46)), true);
-  let s = '';
-  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
-  return 'M2 ' + btoa(s);
-}
-function synthFrame(index, hz = 50) {
-  const dt = 1 / hz, t = index * dt, h = 0.002;
-  const phi = curlPhiDeg(t) * D2R;
-  const phidot = (curlPhiDeg(t + h) - curlPhiDeg(t - h)) * D2R / (2 * h);
-  const p0 = curlPoint(t), pp = curlPoint(t + h), pm = curlPoint(t - h);
-  const aw = p0.map((v, i) => (pp[i] - 2 * v + pm[i]) / (h * h));
-  aw[2] += G; // 比力 = a − g_vec，g_vec = [0,0,−G]
-  const q = [Math.cos(-phi / 2), Math.sin(-phi / 2), 0, 0]; // 绕 X 轴 −phi
-  const aBodyG = Motion.rotate(q, aw, true).map(v => v / G);
-  const noise = i => .004 * Math.sin(index * 1.7 + i * 2.1) + .002 * Math.sin(index * .37 + i);
-  const a = aBodyG.map((v, i) => v + noise(i) + [0.002, -0.001, 0.001][i]);
-  const g = [-phidot * R2D + .3 * Math.sin(13 * t), .2 * Math.sin(17 * t + 1), .2 * Math.sin(11 * t + 2)];
-  return { us: 100000000 + Math.round(index * 1e6 / hz), seq: index + 1, hz, a, g, q };
-}
-
-let synthTimer = null, synthIndex = 0, synthHzActive = 50;
-function stopSynthetic(stateText) {
-  if (synthTimer) { clearInterval(synthTimer); synthTimer = null; }
-  $('btnSynthetic').textContent = '▶ 播放模拟弯举';
-  $('synthState').textContent = stateText || '还没播放';
-}
-function applySyncPose(tSec) {
-  if (!$('syncPose').checked || !capture?.analysis?.reps?.length) return;
-  if(capture.exercise_code!=='dumbbell_curl'){$('syncPose').checked=false;logEvent('请先选择哑铃弯举再同步');return;}
-  stopAt=null;
-  const rep = capture.analysis.reps[0];
-  const phase = tSec < 1 ? 0 : ((tSec - 1) % 3.2) / 3.2;
-  playMs = rep.start_ms + phase * (rep.end_ms - rep.start_ms);
-  setPlaying3d(false); dirty3d = true;
-}
-function toggleSynthetic() {
-  if (synthTimer) { stopSynthetic('已暂停（播到第 ' + synthIndex + ' 帧）'); return; }
-  if (!session.active || session.frozen) return;
-  const hz = Number($('synthHz').value) || 50;
-  synthHzActive = hz;
-  const maxFrames = 31 * hz;
-  if(synthIndex>=maxFrames || (synthIndex && session.records[0]?.hz!==hz)){logEvent('请先清空再开始新一组');return;}
-  $('btnSynthetic').textContent = 'Ⅱ 暂停演示';
-  $('synthState').textContent = `正在播放演示（每秒 ${hz} 帧）`;
-  session.usedSynthetic = true; updateSourceBadge(); $('btnPush').disabled=true;
-  synthTimer = setInterval(() => {
-    const idx = synthIndex++;
-    pushM2(encodeM2(synthFrame(idx, hz)));
-    applySyncPose(idx / hz);
-    if (synthIndex >= maxFrames) stopSynthetic('演示播完了，点「停止接收」收尾');
-  }, 1000 / hz);
-}
-function exportSession() {
-  if (!session.records.length) return;
-  const payload = {
-    sessionId: session.id, exportedAt: new Date().toISOString(),
-    usedSynthetic: session.usedSynthetic, usedManual: session.usedManual,
-    peakCountDemo: session.peakCount, records: session.records
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `leanclub-session-${session.id || 'export'}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  logEvent(`已把结果存成文件（共 ${session.records.length} 帧）`);
-}
-
-/* ============ 波形 ============ */
-function drawWave() {
-  const cv = $('wave'), ctx = cv.getContext('2d');
-  const W = cv.width, H = cv.height;
-  ctx.fillStyle = '#101614'; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = 'rgba(255,255,255,.08)';
-  for (let i = 1; i < 4; i++) { ctx.beginPath(); ctx.moveTo(0, H * i / 4); ctx.lineTo(W, H * i / 4); ctx.stroke(); }
-  const pts = session.wave;
-  if (pts.length < 2) return;
-  const span = Math.max(1, Math.min(399, pts.length - 1));
-  const plot = (key, color, scale) => {
-    ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.beginPath();
-    let started = false;
-    pts.forEach((p, i) => {
-      if (p[key] == null) { started = false; return; }
-      const x = i / span * W, y = H - clamp(p[key] / scale, 0, 1) * (H - 12) - 4;
-      started ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-      started = true;
-    });
-    ctx.stroke();
-  };
-  plot('gyroNorm', '#8affc1', 400);   // °/s
-  plot('linMag', '#ffd166', 12);      // m/s²
-}
-
-/* ============ 控件绑定 ============ */
-function bindControls() {
-  for (const id of ['action', 'condition', 'side', 'gender'])
-    $(id).addEventListener('change', () => loadCapture(false));
-  $('focus').addEventListener('click', () => reset($('focus').textContent === '局部放大'));
-  $('play').addEventListener('click', () => {
-    if (!capture) return;
-    $('syncPose').checked = false;
-    if (playMs >= capture.duration_ms) playMs = 0;
-    setPlaying3d(!playing3d);
-  });
-  $('rewind').addEventListener('click', () => { stopAt=null; $('syncPose').checked = false; playMs = 0; setPlaying3d(false); dirty3d = true; });
-  $('seek').addEventListener('input', () => { stopAt=null; $('syncPose').checked = false; playMs = Number($('seek').value); setPlaying3d(false); dirty3d = true; });
-  $('btnBegin').addEventListener('click', beginSession);
-  $('btnEnd').addEventListener('click', endSession);
-  $('btnReset').addEventListener('click', resetSession);
-  $('btnSynthetic').addEventListener('click', toggleSynthetic);
-  $('synthHz').addEventListener('change', () => {
-    if (synthTimer) stopSynthetic(`已停下，换好快慢后重新播放（播到第 ${synthIndex} 帧）`);
-    logEvent(`演示快慢改成每秒 ${$('synthHz').value} 帧（下次播放生效）`);
-  });
-  $('syncPose').addEventListener('change', () =>
-    logEvent($('syncPose').checked ? '已开启：左边人物会跟着演示动作一起动（演示用法）' : '已关闭：左边人物不再跟着演示动'));
-  $('btnExport').addEventListener('click', exportSession);
-  $('btnPush').addEventListener('click', () => {
-    if(session.usedSynthetic){logEvent('请先清空模拟数据');return;}
-    const lines = $('m2text').value.split(/\r?\n/).filter(x => x.trim());
-    let n = 0;
-    for (const line of lines) if (pushM2(line)) n++;
-    if (n > 0) { session.usedManual = true; updateSourceBadge(); $('btnSynthetic').disabled=true; }
-    logEvent(`这批处理完了：共 ${lines.length} 行，成功 ${n} 帧`);
-  });
-  $('m2file').addEventListener('change', async e => {
-    const file = e.target.files[0]; if (!file) return;
-    $('m2text').value = await file.text();
-    logEvent('已载入文件 ' + file.name);
-  });
-  window.addEventListener('keydown', e => {
-    if(e.target!==document.body)return;
-    if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
-  });
-}
-
-function animate(now) {
-  requestAnimationFrame(animate);
-  const delta = Math.min(100, now - lastNow); lastNow = now;
-  if (capture && playing3d) {
-    playMs += delta * Number($('speed').value);
-    if(stopAt!==null && playMs>=stopAt){
-      playMs=stopAt;stopAt=null;setPlaying3d(false);
-      $('once').textContent='▶  再看一次';
-    } else if (playMs >= capture.duration_ms) {
-      if ($('loop').checked) {
-        playMs = 0;
-      } else { playMs = capture.duration_ms; setPlaying3d(false); }
+  const display=s.ready&&!reviewing?s.frame:null;
+  const windowed=reviewing?samples:samples.filter(p=>p[0]>=end-12);
+  const row=windowed.at(-1);
+  setText('axisRead',row?'XYZ   '+row.slice(1).map(x=>x.toFixed(2)).join('   ')+' g':'尚未收到数据');
+  setText('window',samples.length?(reviewing?'整组':'最近 12 秒'):'');
+  if(playing&&rep){
+    const time=rep.start+(performance.now()-playBase)/1000;
+    while(index+1<rep.xyz.length&&rep.xyz[index+1][0]<=time)index++;
+    if(index===rep.xyz.length-1){
+      const next=$('rep').selectedIndex+1;
+      if(continuous && next<scan.reps.length){
+        // Each repetition starts from its own measured origin. Leave gaps unfilled.
+        selectRep(next);
+        playing=continuous=true;index=0;playBase=performance.now();
+      }else playing=continuous=false;
     }
-    dirty3d = true;
+    if(playing)invalidate();
   }
-  if (dirty3d && capture) render3d();
-}
-
-async function init() {
-  bindControls();
-  $('btnPush').disabled = true;
-  drawWave();
-  initGizmo();
-  const q = new URLSearchParams(location.search);
-  if (q.get('action')) $('action').value = q.get('action');
-  if (q.get('condition')) $('condition').value = q.get('condition');
-  if (q.get('side')) $('side').value = q.get('side');
-  if (q.get('gender')) $('gender').value = q.get('gender');
-  requestAnimationFrame(animate);
-  try {
-    catalog = await fetchJson(DEMO_BASE + 'index.json');
-    await loadCapture(false);
-  } catch (e) {
-    console.error(e);
-    $('load').textContent = '尚未找到模拟动作，请检查本机 bay-hack 资源。';
+  const point=rep?.xyz[index];
+  wave($('wave'),windowed,shownEvents,rep,point?.[0]);
+  renderRig(meta);
+  spatial($('trajectory'),yaw,pitch,display,rep,index);
+  $('empty').hidden=!!(display||rep);
+  $('resetView').hidden=$('empty').hidden===false;
+  $('playback').hidden=!rep;
+  $('expand').hidden=!rep;
+  setText('expand',document.body.classList.contains('expanded')?'收起':'放大');
+  $('reanalyze').hidden=!postError;
+  setText('plotTitle',!$('avatar').hidden?(basic?'单次轨迹与骨架估计':'单次轨迹与姿态估计'):reviewing?'单次三维位移':'手环实时姿态');
+  setText('plotMode',rep?'青色去程 · 紫色回程':display?'设备姿态 · XYZ 轴':reviewing?'整组后处理':'等待实时数据');
+  setText('emptyTitle',busy?'正在解算本组轨迹':reviewing?'暂无可用轨迹':'这里将显示手环姿态');
+  setText('emptyHint',reviewing?'仅显示有完整数据支持的动作。':'采集结束后，可逐次查看三维轨迹。');
+  setText('method',scan?scan.method+'。每次起点归零，保留回程偏差。'+
+    (!$('avatar').hidden?'固定肩部示意，朝向、起点和关节由模型估计，不能还原躯干升降。':'位移为估计值。'):
+    '原始帧保存在本机。录制前后各静止约 2 秒，结束后再查看单次位移。');
+  setText('warning',scan?.warnings.join(' ')||'');
+  $('warning').hidden=!scan?.warnings.length;
+  if(rep){
+    $('seek').value=index;
+    setText('elapsed',(point[0]-rep.start).toFixed(2)+' s');
+    setText('play',playing&&!continuous?'暂停':'回放单次');
+    setText('playAll',continuous?(playing?'暂停连播':'继续连播'):'整组连播');
+    $('playAll').disabled=scan.reps.length<2;
   }
 }
-init();
+for(const [id,type] of [['usb','local'],['serial','usb'],['ble','ble']]){
+  $(id).onclick=invoke(async()=>{
+    preview=[];previous=null;
+    await recorder.connect(type);
+  });
+}
+$('disconnect').onclick=invoke(async()=>{await recorder.disconnect();preview=[];previous=null;});
+$('exercise').onchange=placement;
+$('wrist').onchange=invalidate;
+$('record').onclick=invoke(async()=>{
+  if(recorder.state.recording){await recorder.finish();return;}
+  recorder.start({exercise:$('exercise').value,wrist:$('wrist').value});
+  if(location.hash.startsWith('#set='))history.replaceState(null,'',location.pathname);
+  resetResult();captured=[];firstUs=undefined;
+});
+$('retry').onclick=invoke(()=>recorder.retry());
+$('refresh').onclick=invoke(()=>refresh());
+$('history').onchange=invalidate;
+$('openSet').onclick=invoke(()=>{
+  const id=$('history').value;
+  if(id)history.replaceState(null,'','#set='+id);
+  return load(id,true);
+});
+$('reanalyze').onclick=invoke(()=>load(viewID,historyMode));
+$('back').onclick=()=>{
+  if(location.hash.startsWith('#set='))history.replaceState(null,'',location.pathname);
+  resetResult();uiError='';invalidate();
+};
+$('rep').onchange=()=>selectRep(Number($('rep').value));
+$('play').onclick=()=>{
+  if(!rep)return;
+  playing=continuous||!playing;
+  continuous=false;
+  if(playing){
+    if(index===rep.xyz.length-1)index=0;
+    playBase=performance.now()-1000*(rep.xyz[index][0]-rep.start);
+  }
+  invalidate();
+};
+$('playAll').onclick=()=>{
+  if(!rep)return;
+  if(!continuous){
+    selectRep(0);index=0;continuous=true;playing=true;
+  }else playing=!playing;
+  if(playing)playBase=performance.now()-1000*(rep.xyz[index][0]-rep.start);
+  invalidate();
+};
+$('expand').onclick=()=>{document.body.classList.toggle('expanded');invalidate();};
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){document.body.classList.remove('expanded');invalidate();}
+});
+$('seek').oninput=()=>{playing=continuous=false;index=Number($('seek').value);invalidate();};
+const panel=$('trajectory').parentElement;
+$('view').onclick=()=>{showRig=!showRig;drawn=null;invalidate();};
+panel.addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS')panel.setPointerCapture(e.pointerId);});
+panel.onpointermove=e=>{
+  if(!panel.hasPointerCapture(e.pointerId))return;
+  yaw+=e.movementX*.01;pitch=Math.max(-1.55,Math.min(1.55,pitch+e.movementY*.01));invalidate();
+};
+$('resetView').onclick=()=>{yaw=.68;pitch=.38;invalidate();};
+new ResizeObserver(invalidate).observe(panel);
+window.addEventListener('resize',invalidate);
+placement();
+// A bookmark can only review an existing set, never start a device.
+async function openBookmark(){
+  if(recorder.state.recording||recorder.state.saving||busy)return;
+  const id=/^#set=([0-9a-f-]{36})$/.exec(location.hash)?.[1];
+  await refresh(id);
+  if(id && $('history').value===id && !busy)load(id,true);
+}
+window.addEventListener('hashchange',openBookmark);
+openBookmark();

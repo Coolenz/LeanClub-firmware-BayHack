@@ -3,8 +3,17 @@ const moves=Object.values(wristGroups).flat();
 let exercise=moves[0], records=[], link, ready=false, last=-Infinity, trace=[], run, message='', storage=false;
 let lastDuration=0;
 const colors=['#63d7ff','#ffbe73','#77e3ba'];
-$('wrist').value=localStorage.wrist||'';
-$('wrist').onchange=()=>localStorage.wrist=$('wrist').value;
+function placement(){
+  const arm=exercise==='引体向上';
+  const key=arm?'upperArm':'wrist', select=$('wrist');
+  if(select.dataset.placement===key)return;
+  const choices=arm?['左大臂','右大臂']:['左腕','右腕'];
+  select.replaceChildren(new Option(arm?'选择大臂':'选择手腕',''),
+    ...choices.map(value=>new Option(value,value)));
+  select.dataset.placement=key;
+  select.value=choices.includes(localStorage[key])?localStorage[key]:'';
+  select.onchange=()=>localStorage[key]=select.value;
+}
 for(const [name,items] of Object.entries(wristGroups)){
   $('muscle').add(new Option(name+' · '+items.length+' 项',name));
 }
@@ -18,6 +27,7 @@ $('muscle').onchange=()=>{
   $('moves').scrollTop=selected.offsetTop-$('moves').firstElementChild.offsetTop-30;
 };
 function summary(){
+  placement();
   const scroll=$('moves').scrollTop;
   $('muscle').disabled=!!run;
   $('moves').replaceChildren();

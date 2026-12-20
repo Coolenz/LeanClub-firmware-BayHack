@@ -164,7 +164,17 @@ with TemporaryDirectory() as root,sync_playwright() as pw:
         p.click('#record')
         p.wait_for_function('!run && storage')
         assert p.evaluate('ready && !link.closed && records[0].frames===2')
-        assert p.locator('#moves button').count()==15
+        assert p.locator('#moves button').count()==16
+        p.select_option('#wrist','右腕')
+        p.locator('#moves button',has_text='引体向上').click()
+        assert p.locator('#wrist option').all_text_contents()==['选择大臂','左大臂','右大臂']
+        assert p.input_value('#wrist')==''
+        p.select_option('#wrist','左大臂')
+        p.locator('#moves button',has_text='卧推').click()
+        assert p.locator('#wrist option').all_text_contents()==['选择手腕','左腕','右腕']
+        assert p.input_value('#wrist')=='右腕'
+        p.locator('#moves button',has_text='引体向上').click()
+        assert p.input_value('#wrist')=='左大臂'
         for part,move in [('胸部','哑铃飞鸟'),('胸部','器械推胸'),('背部','坐姿划船'),('肩部','器械推肩'),
                           ('手臂','锤式弯举'),('手臂','绳索下压'),('腿臀','杠铃深蹲'),('腿臀','杠铃硬拉')]:
             p.select_option('#muscle',part)

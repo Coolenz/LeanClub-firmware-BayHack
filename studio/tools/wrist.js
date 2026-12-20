@@ -4,6 +4,8 @@ const path = require('node:path');
 const {Worker}=require('node:worker_threads');
 const Motion = require('../web/motion');
 const motionLab = require('./motion_lab');
+const experience = require('./showcase');
+const {Counter} = require('../web/wrist_live');
 const exercises = Object.values(require('../web/wrist_moves')).flat();
 const assets = ['capture.html','wrist_moves.js','capture.js','mark.svg','motion.js','wrist_live.js','wire.js'];
 
@@ -52,7 +54,8 @@ function server(root = path.join(__dirname,'../recordings/wrist')) {
       return [f.us,f.seq,f.hz,...Array.from({length:9},(_,i)=>b.readInt16LE(14+i*2))];
     });
     if (!entry) {
-      if(!rows.length || !exercises.includes(exercise) || !['左腕','右腕'].includes(wrist) ||
+      const placements=exercise==='引体向上'?['左大臂','右大臂']:['左腕','右腕'];
+      if(!rows.length || !exercises.includes(exercise) || !placements.includes(wrist) ||
         !['usb','ble'].includes(transport) || typeof note!=='string'||note.length>150 ||
         typeof version!=='string'||version.length>80) throw Error('请检查分组信息');
       const started=new Date().toISOString();
@@ -98,6 +101,35 @@ function server(root = path.join(__dirname,'../recordings/wrist')) {
       req.headers['sec-fetch-site']==='cross-site') return res.writeHead(403).end();
     const name=req.url==='/'?'capture.html':req.url.slice(1);
     try{
+      if(req.method==='GET' && experience.serve(res,name)) return;
+      if(req.method==='POST' && name==='usb-stream' && req.headers['content-type']==='application/json'
+          && req.headers.origin==='http://'+host) return await require('./local_usb')(req,res);
+      const setPath=/^(trajectory|raw-set)\/([0-9a-f-]{36})$/.exec(name);
+      if(req.method==='GET' && setPath){
+        const entry=records.get(setPath[2]);
+        if(!entry?.meta.end) return res.writeHead(404).end();
+        const file=path.join(root,entry.dir,'frames.txt');
+        if(setPath[1]==='raw-set'){
+          res.setHeader('Content-Type','text/plain');
+          res.setHeader('Content-Disposition','attachment; filename="motion-'+entry.meta.id+'.txt"');
+          return res.end(fs.readFileSync(file));
+        }
+        res.setHeader('Content-Type','application/json;charset=utf-8');
+        if(entry.meta.end!=='saved')throw Error('录制中断，已保留原始帧，不做完整组分析');
+        if(reviewing)return res.writeHead(429).end(JSON.stringify({error:'正在处理上一组，请稍后重试'}));
+        reviewing=true;
+        try{
+          const analysis=await require('./set_analysis')(file,entry.meta.exercise);
+          const counter=new Counter(),signal=[];
+          for(const line of fs.readFileSync(file,'utf8').trim().split(/\r?\n/)){
+            const frame=Motion.decode(line.slice(3));
+            if(!frame)continue;
+            counter.push(frame);
+            signal.push([(frame.us-entry.meta.firstUs)/1e6,...frame.a]);
+          }
+          return res.end(JSON.stringify({analysis,signal,events:counter.events,meta:entry.meta}));
+        }finally{reviewing=false}
+      }
         if(req.method==='GET' && motionLab(req,res,name,path.join(root,'../motion_lab'))) return;
         if(req.method==='GET' && assets.includes(name)){
         res.setHeader('Content-Type',name.endsWith('.html')?'text/html;charset=utf-8':name.endsWith('.svg')?'image/svg+xml':'text/javascript;charset=utf-8');
