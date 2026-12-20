@@ -57,14 +57,62 @@ export function wave(canvas,samples,events,rep,clock){
     }
     line(g,points,colors[k-1],1.4);
   }
-  if(clock!=null)line(g,[[x(clock),0],[x(clock),h]],'#fff',1.5);
+  if(clock!=null){
+    const pos=x(clock);
+    line(g,[[pos,0],[pos,h]],'#fff',1.5);
+    g.fillStyle='#eef6fe';g.fillRect(Math.max(33,Math.min(w-57,pos-25)),h-19,53,19);
+    g.fillStyle='#0a1422';g.textAlign='center';
+    g.fillText(clock.toFixed(2)+' s',Math.max(33,Math.min(w-57,pos-25))+26,h-5);
+    g.textAlign='left';
+  }
 }
 
-export function spatial(canvas,yaw,pitch,frame,rep,index){
+// One scale for both outlines. A dashed violet perimeter remains visible
+// even when the two estimates agree. Neither box is a position estimate.
+export function posture(canvas,sample,yaw=.68,pitch=.38){
+  const {w,h,g}=context(canvas);
+  if(!sample||!w||!h)return;
+  const scale=Math.min(w*.54,h*.58);
+  const project=([x,y,z])=>[w/2+scale*(x*Math.cos(yaw)-y*Math.sin(yaw)),
+    h/2+scale*((x*Math.sin(yaw)+y*Math.cos(yaw))*Math.sin(pitch)-z*Math.cos(pitch))];
+  for(const [q,color,dash] of [[sample.qModule,'#65ecd7',false],[sample.qFusion,'#c2abff',true]]){
+    const corners=Array.from({length:8},(_,i)=>project(Motion.rotate(q,
+      [(i&1)?.42:-.42,(i&2)?.54:-.54,(i&4)?.12:-.12])));
+    g.setLineDash(dash?[4,4]:[]);
+    for(let i=0;i<8;i++)for(const bit of [1,2,4]){
+      if(!(i&bit))line(g,[corners[i],corners[i+bit]],color,dash?1.7:2.1);
+    }
+    g.setLineDash([]);
+    dot(g,project(Motion.rotate(q,[0,.54,.12])),3,color);
+  }
+}
+// Sagittal plane in body coordinates. On the left arm the camera sees
+// forward toward screen-left. Label +Y explicitly and keep one metric scale.
+export function profile(canvas,rep,index){
+  const {g,w,h}=context(canvas),rows=rep.xyz;
+  const y=rows.map(r=>r[2]),z=rows.map(r=>r[3]);
+  const lo=Math.min(...y),hi=Math.max(...y),bottom=Math.min(...z),top=Math.max(...z);
+  const scale=Math.min((w-24)/Math.max(.15,hi-lo),(h-26)/Math.max(.15,top-bottom));
+  const side=rep.side==='右'?1:-1;
+  const points=rows.map(r=>[w*.5+side*(r[2]-(lo+hi)/2)*scale,h*.52-(r[3]-(bottom+top)/2)*scale]);
+  const turn=rows.findIndex(r=>r[0]>=rep.peak-1e-6);
+  line(g,[points[0],points[turn]],'#607994',1);
+  line(g,points.slice(0,turn+1),'#65ecd7',2.1);
+  line(g,points.slice(turn),'#c2abff',2.1);
+  dot(g,points[0],3,'#65ecd7');dot(g,points[index],4,'white');
+  g.fillStyle='#b8cce4';g.fillText(side===1?'+Y →':'← +Y',side===1?w-40:6,h*.5);
+}
+export function spatial(canvas,yaw,pitch,frame,rep,index,comparison){
   const {w,h,g}=context(canvas);
   const radius=rep?Math.max(.03,rep.reach):1;
   const scale=Math.min(w*.39,h*.395)/radius;
   const project=([x,y,z])=>{
+    if(rep?.bodyYaw!=null){
+      const a=(rep.side==='右'?-1:1)*(yaw+.22);
+      const forward=-x*Math.sin(a)+y*Math.cos(a);
+      return [w/2-scale*(x*Math.cos(a)+y*Math.sin(a)),
+        h*.52+scale*(forward*Math.sin(pitch)-z*Math.cos(pitch))];
+    }
     const forward=x*Math.sin(yaw)+y*Math.cos(yaw);
     return [w/2+scale*(x*Math.cos(yaw)-y*Math.sin(yaw)),
       h*.52+scale*(forward*Math.sin(pitch)-z*Math.cos(pitch))];
@@ -77,6 +125,7 @@ export function spatial(canvas,yaw,pitch,frame,rep,index){
     }
   }
   if(!rep&&!frame)return;
+  if(!rep&&comparison)return posture(canvas,comparison,yaw,pitch);
   const center=project([0,0,0]);
   for(let k=0;k<3;k++){
     const axis=[0,0,0];axis[k]=radius*.75;
@@ -119,9 +168,9 @@ export function createSkeleton(canvas) {
     band = wrist.includes('大臂');
     shoulder = [.185*side,0,0];
     const shift = ([x,y,z]) => [x+shoulder[0],y,z];
-    samples = fitRep(rep,exercise,wrist).samples.map(({anchor,elbow,hand,gap}) =>
+    samples = (rep.live?rep:fitRep(rep,exercise,wrist)).samples.map(({anchor,elbow,hand,gap}) =>
       ({anchor:shift(anchor),elbow:shift(elbow),hand:shift(hand),gap}));
-    top = rep.xyz.findIndex(p=>p[0]>=rep.peak-1e-6);
+    top = rep.live?samples.length-1:rep.xyz.findIndex(p=>p[0]>=rep.peak-1e-6);
     if (top<0) top=samples.length-1;
     fixed = {
       neck:[0,0,.11], head:[0,-.025,.196], nose:[0,-.109,.184],
@@ -131,11 +180,12 @@ export function createSkeleton(canvas) {
     };
     // Every frame uses the bounds of the full rep. Never zoom with the hand.
     bounds = [[-.25,0,.32],[.25,0,.32],[0,0,-.61],...Object.values(fixed),
-      ...samples.flatMap(s=>[s.anchor,s.elbow,s.hand])];
+      ...(rep.live?[[.78*side,-.1,.02],[.2*side,-.5,-.52],[.2*side,0,.57]]:
+        samples.flatMap(s=>[s.anchor,s.elbow,s.hand]))];
   }
 
   function draw(rep,index,exercise,wrist,yaw=.68,pitch=.38) {
-    if (selection!==rep || key!==exercise+'/'+wrist) load(rep,exercise,wrist);
+    if (rep.live || selection!==rep || key!==exercise+'/'+wrist) load(rep,exercise,wrist);
     const sample = samples[index];
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return sample.gap;
@@ -224,7 +274,7 @@ export function createSkeleton(canvas) {
       g.beginPath();g.moveTo(ax,ay);g.lineTo(mx,my);
       g.lineWidth=1;g.strokeStyle='#ffc67c';g.stroke();
     }
-    for (const [x,y,r,color] of [[mx,my,6,'#ffb65a'],[ax,ay,3.5,'#fff']]) {
+    for (const [x,y,r,color] of (rep.live?[[mx,my,6,'#ffb65a']]:[[mx,my,6,'#ffb65a'],[ax,ay,3.5,'#fff']])) {
       g.beginPath();g.arc(x,y,r,0,Math.PI*2);
       g.lineWidth=1.2;g.strokeStyle='#102038';g.stroke();g.fillStyle=color;g.fill();
     }

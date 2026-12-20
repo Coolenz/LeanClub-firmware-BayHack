@@ -69,12 +69,15 @@ test('handshake, missing sensor, valid frames only and automatic release',async 
   const first = sample(1), second = sample(2);
   const corrupt = first.slice(0,-1) + (first.endsWith('X') ? 'Y' : 'X');
   const lines = [first,'INFO 1.2.4 missing','S ready',corrupt,'ERR private','M x',
-    first,first,'S error','S ready',second,'S missing','S missing','FAIL timeout'];
+    'REJECT malformed','M2 invalid payload','REJECT private',
+    first,first,sample(0),'S error','S ready',second,'S missing','S missing','FAIL timeout'];
   child.stdout.write(lines.join('\r\n') + '\r\n');
   const records = (await response.text()).trim().split('\n').map(s=>JSON.parse(s));
   assert.deepEqual(records.slice(0,-1),[
     {type:'info',version:'1.2.4',status:'missing'},
+    {type:'reject',reason:'crc'}, {type:'reject',reason:'malformed'}, {type:'reject',reason:'malformed'},
     {type:'status',status:'ready'}, {type:'frame',line:first},
+    {type:'reject',reason:'duplicates'}, {type:'reject',reason:'outOfOrder'},
     {type:'status',status:'error'}, {type:'status',status:'ready'},
     {type:'frame',line:second}, {type:'status',status:'missing'}
   ]);

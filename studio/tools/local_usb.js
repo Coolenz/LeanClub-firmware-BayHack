@@ -61,6 +61,8 @@ function bridge(open) {
       state = value;
       send({type:'status',status:value});
     }
+    // Forward reasons only. A rejected packet cannot restore sensor readiness.
+    const reject = reason => send({type:'reject',reason});
     res.once('close', () => finish());
     child.stdin.on('error', () => finish(failures.device));
     reader.on('error', () => finish(failures.device));
@@ -85,11 +87,14 @@ function bridge(open) {
         // A heartbeat alone cannot restore a stalled stream.
         if (line !== 'S ready') status(line.slice(2));
       } else if (/^M2 [A-Za-z0-9+/]{64}$/.test(line)) {
-        const f = Motion.decode(line.slice(3));
-        if (!f || !integrity.push(f)) return;
+        const f = Motion.decode(line.slice(3), reject);
+        if (!f) return;
+        if (!integrity.push(f)) return reject(f.seq === integrity.prev.seq ? 'duplicates' : 'outOfOrder');
         lastFrame = Date.now();
         status('ready');
         send({type:'frame',line});
+      } else if (line === 'REJECT malformed' || /^M2(?: |$)/.test(line)) {
+        reject('malformed');
       }
     });
   }

@@ -168,11 +168,29 @@ test('short batches reach disk on idle, stale data cannot start a set',async t=>
   assert.equal(r.state.ready,false);
   assert.equal((await history())[0].end,'');
   await r.finish();
+  assert.equal(r.state.end,'lost');
+  assert.equal((await history())[0].end,'lost');
   assert.throws(()=>r.start(options));
   send(frame(2));
   assert.equal(r.state.ready,true);
   send('S missing');
   assert.equal(r.state.ready,false);
+});
+
+test('manual finish on a silent or failed sensor preserves only a partial set',async t=>{
+  const {recorder:r,history} = await fixture(t);
+  for (const [i,reason] of ['silent','missing','error'].entries()) {
+    r.start(options);
+    send(frame(i*2+1));
+    if (reason==='silent') r.last -= 1250;  // watchdog has not been scheduled to run yet
+    else send('S '+reason);
+    const id = await r.finish();
+    const m = (await history()).find(record=>record.id===id);
+    assert.deepEqual([r.state.connected,m.end,m.frames],[true,'lost',1]);
+    send('S ready');
+    assert.throws(()=>r.start(options));
+    send(frame(i*2+2));
+  }
 });
 
 test('lost final response after a successful write cannot create a second recording',async t=>{
@@ -277,6 +295,31 @@ test('local bridge requires ready status plus valid M2 and saves as USB',async t
   assert.deepEqual([m.id,m.frames,m.transport,m.end],[id,2,'usb','saved']);
   await r.disconnect();
   assert.ok(closed());
+});
+
+test('bridge rejects count once within the set without storing damaged frames',async t=>{
+  const {recorder:r,history,root} = await fixture(t);
+  await r.disconnect();
+  const {emit} = bridge('ready');
+  await r.connect('local');
+  emit({type:'reject',reason:'crc'});
+  emit({type:'frame',line:frame(0)});
+  await delay(0);
+  r.start(options);
+  emit({type:'frame',line:frame(1)});
+  for (const reason of ['crc','malformed','duplicates','outOfOrder','unknown'])
+    emit({type:'reject',reason});
+  emit({type:'frame',line:frame(3)});
+  await delay(0);
+  assert.deepEqual([r.state.rejected,r.state.missing,r.state.frames],[4,1,2]);
+  const id = await r.finish();
+  emit({type:'reject',reason:'malformed'});
+  await delay(0);
+  const [m] = await history();
+  assert.deepEqual([r.state.rejected,m.rejected,m.end],[4,4,'saved']);
+  const dir = fs.readdirSync(root).find(s=>s.endsWith(id.slice(0,8)));
+  assert.deepEqual(fs.readFileSync(path.join(root,dir,'frames.txt'),'utf8').trim().split('\n'),
+                   [frame(1),frame(3)]);
 });
 
 test('local bridge error preserves a partial recording',async t=>{

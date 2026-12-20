@@ -1,6 +1,7 @@
 // The host loads motion.js, wrist_live.js, wire.js and wrist_moves.js first.
 // /batch owns the set number. A UUID identifies one capture across retries.
 const rejected = s => s.crc + s.malformed + s.duplicates + s.outOfOrder;
+const staleMs = 1200;
 const empty = () => ({
   exercise: '', wrist: '', set: null, frames: 0, written: 0, missing: 0,
   rejected: 0, count: 0, events: [], ms: 0, error: '', message: '', id: null, end: ''
@@ -65,6 +66,8 @@ class LocalLink {
         if (this.controller.signal.aborted) return;
         if (msg.type === 'error') throw Error(msg.message || reason);
         if (msg.type === 'status') this.onStatus(msg.status);
+        if (msg.type === 'reject' && ['crc','malformed','duplicates','outOfOrder'].includes(msg.reason))
+          this.onReject(msg.reason);
         if (msg.type !== 'frame') continue;
         if (typeof msg.line !== 'string' || !/^M2 [A-Za-z0-9+/]{64}$/.test(msg.line)) {
           this.onReject('malformed');
@@ -133,7 +136,8 @@ export class Recorder {
       why => {
         const run = this.run;
         if (this.link !== dev || !run || run.end) return;
-        run.stats.reject(why);
+        if (why === 'duplicates' || why === 'outOfOrder') run.stats.stats[why]++;
+        else run.stats.reject(why);
         this.update({rejected: rejected(run.stats.stats)});
       }
     );
@@ -147,7 +151,7 @@ export class Recorder {
       const info = this.state.sensor || dev.info.status;
       const sensor = ['ready', 'missing'].includes(info) ? info : 'error';
       this.update({connecting: false, connected: true, sensor,
-                   ready: sensor === 'ready' && performance.now()-this.last < 1200});
+                   ready: sensor === 'ready' && performance.now()-this.last < staleMs});
     } catch (err) {
       await dev.close();
       const error = err.name === 'NotFoundError' ? '未选择设备' : err.message;
@@ -180,10 +184,14 @@ export class Recorder {
     await dev.close();
   }
 
+  fresh() {
+    // Check the clock too, as background tabs can delay the watchdog.
+    return this.state.connected && this.state.ready && performance.now()-this.last < staleMs;
+  }
+
   start({exercise, wrist, set}) {
     if (this.run) throw Error('本组正在录制或保存');
-    if (!this.state.connected || !this.state.ready || performance.now()-this.last >= 1200)
-      throw Error('请等待有效的手环数据');
+    if (!this.fresh()) throw Error('请等待有效的手环数据');
     if (!Object.values(wristGroups).flat().includes(exercise)) throw Error('请选择支持的动作');
     const arm = exercise === '引体向上';
     if (!(arm ? ['左大臂', '右大臂'] : ['左腕', '右腕']).includes(wrist))
@@ -227,7 +235,7 @@ export class Recorder {
     }
     this.last = performance.now();
     clearTimeout(this.watchdog);
-    this.watchdog = setTimeout(() => this.stale(), 1200);
+    this.watchdog = setTimeout(() => this.stale(), staleMs);
     this.update(changes);
   }
 
@@ -240,7 +248,8 @@ export class Recorder {
   }
 
   finish() {
-    return this.stop('saved');
+    // The transport can stay open while IMU samples have stopped arriving.
+    return this.stop(this.fresh() ? 'saved' : 'lost');
   }
 
   async stop(end) {
@@ -316,7 +325,7 @@ export class Recorder {
       if (m.end) {
         this.release(run);
         this.update({...ack, saving: false, end: m.end, id: m.id,
-                     message: m.end === 'lost' ? '断连前收到的帧已保留' : '本组已保存'});
+                     message: m.end === 'lost' ? '数据中断前收到的帧已保留' : '本组已保存'});
         return m.id;
       }
       this.update(ack);

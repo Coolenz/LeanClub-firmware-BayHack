@@ -8,6 +8,8 @@ const entry = '/bay-hack/simulation/fusion_showcase/';
 const assets = new Map([
   ['train/', 'index.html'], ['train/index.html','index.html'],
   ['train/app.js','app.js'], ['train/recorder.js','recorder.js'],
+  ['train/attitude.js','attitude.js'],
+  ['solver.js','../solver.js'],['vendor/fusion-wasm.js','../vendor/fusion-wasm.js'],
   ['train/styles.css','styles.css'], ['train/favicon.svg','favicon.svg'],
   ['train/plot.js','plot.js'],['train/avatar.js','avatar.js'],['train/fit.js','fit.js']
 ]);

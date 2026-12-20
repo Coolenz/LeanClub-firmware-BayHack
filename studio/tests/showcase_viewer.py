@@ -61,7 +61,8 @@ def capture():
 
 def layout(page):
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    for selector in ('#trajectory', '#wave', '#record'):
+    action = '#back' if page.is_visible('#back') else '#record'
+    for selector in ('#trajectory', '#wave', action):
         box = page.locator(selector).bounding_box()
         assert box and box['width'] > 60 and box['height'] > 20, (selector, box)
         assert box['x'] >= -1 and box['x'] + box['width'] <= page.viewport_size['width'] + 1
@@ -99,7 +100,7 @@ def check(page, host, meta, lines, root):
     page.wait_for_selector('#exercise:disabled')
     assert page.is_disabled('#wrist')
     page.evaluate('window.replayM2()')
-    page.wait_for_function("n => document.querySelector('#stats').textContent.startsWith(n+' 帧')",
+    page.wait_for_function("n => document.querySelector('#stats').textContent.startsWith('收到 '+n+' 帧')",
                            arg=len(lines))
     live = count(page, '#liveCount')
     assert not re.search(r'\d', page.inner_text('#postCount'))
@@ -113,6 +114,15 @@ def check(page, host, meta, lines, root):
     assert post == analysis['analysis']['count'] == page.locator('#rep option').count()
     assert post == meta['actualReps']
     assert page.locator('#events span').count() == live
+    assert page.is_visible('#compare') and '°' in page.inner_text('#angle')
+    with page.expect_download() as saved_result:
+        page.click('#export')
+    report = json.loads(saved_result.value.path().read_text(encoding='utf-8'))
+    assert report['counting']['liveCount'] == live
+    assert report['counting']['reviewCount'] == post
+    assert report['analysis']['reps'] == analysis['analysis']['reps']
+    assert len(report['posture']['samples']) == len(lines)
+    assert report['signal'] == analysis['signal']
     if live != post:
         assert f'相差 {abs(live-post)} 次' in page.inner_text('#verdict')
     assert int(page.input_value('#seek')) > 0
@@ -138,6 +148,15 @@ def check(page, host, meta, lines, root):
     page.wait_for_selector('#avatar:visible')
     assert '相距' in page.inner_text('#fitNote')
     assert len(page.locator('#avatar').screenshot()) > 13000
+    page.select_option('#speed', '.5')
+    page.click('#rewind')
+    page.wait_for_function("() => document.getElementById('seek').value === '0'")
+    first_reading = page.inner_text('#axisRead')
+    page.locator('#seek').evaluate("""s=>{s.value=Math.round(s.max*.35);s.dispatchEvent(new Event('input'))}""")
+    page.wait_for_function("v=>document.getElementById('axisRead').textContent!==v",arg=first_reading)
+    page.select_option('#speed','1')
+    page.locator('#events button').first.click()
+    page.wait_for_selector('#avatar:visible')
     page.click('#expand')
     page.wait_for_function("() => document.querySelector('#avatar').clientWidth > 900")
     page.keyboard.press('Escape')

@@ -57,6 +57,9 @@ try {
         } elseif ($line -cmatch '^(?:S (?:ready|missing|error)|M2 [A-Za-z0-9+/]{64})$') {
             $timer.Restart()
             [Console]::WriteLine($line)
+        } elseif ($line -cmatch '^M2(?: |$)') {
+            # Report one invalid frame without exposing the damaged payload.
+            [Console]::WriteLine('REJECT malformed')
         }
     }
 } catch [UnauthorizedAccessException] {

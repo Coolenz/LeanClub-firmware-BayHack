@@ -24,9 +24,9 @@ export async function createRig(canvas){
   mount.renderOrder=8;
   const lines=new T.Group();
   scene.add(sensor,mount,lines);
-  let selected,alignment,origin,sign,action,arm,focus,span;
+  let selected,trail,alignment,origin,sign,action,arm,focus,span;
   function load(rep,exercise,wrist){
-    alignment=fitRep(rep,exercise,wrist);
+    alignment=rep.live?rep:fitRep(rep,exercise,wrist);
     sign=wrist.startsWith('右')?-1:1;
     arm=wrist.includes('大臂');
     action=({'二头弯举':'dumbbell_curl','哑铃推肩':'dumbbell_shoulder_press',
@@ -36,6 +36,18 @@ export async function createRig(canvas){
     const points=alignment.samples.map(s=>vec(...s.anchor).add(origin));
     for(const obj of lines.children){obj.geometry.dispose();obj.material.dispose();}
     lines.clear();
+    sensor.visible=!rep.live;
+    if(rep.live){
+      const path=new T.BufferGeometry();
+      const positions=new T.BufferAttribute(new Float32Array(240*3),3).setUsage(T.DynamicDrawUsage);
+      path.setAttribute('position',positions);
+      trail=new T.Line(path,new T.LineBasicMaterial({color:0x65ecd7,transparent:true,opacity:.92,depthTest:false}));
+      trail.frustumCulled=false;trail.renderOrder=6;lines.add(trail);
+      const high=exercise==='引体向上'||exercise==='哑铃推肩';
+      focus=vec(.16*sign,-.10,high?1.46:1.31);
+      span=high?1.58:1.22;
+      selected=rep;return;
+    }
     const top=rep.xyz.findIndex(p=>p[0]>=rep.peak-1e-6);
     for(const [a,b,color] of [[0,top,0x5afde5],[top,points.length-1,0xc7a7ff]]){
       if(b<=a)continue;
@@ -54,6 +66,11 @@ export async function createRig(canvas){
   function draw(rep,index,exercise,wrist,yaw,pitch){
     if(selected!==rep)load(rep,exercise,wrist);
     const sample=alignment.samples[index];
+    if(rep.live){
+      const attr=trail.geometry.attributes.position;
+      alignment.samples.forEach(({anchor:[x,y,z]},i)=>attr.setXYZ(i,x+origin.x,y+origin.y,z+origin.z));
+      attr.needsUpdate=true;trail.geometry.setDrawRange(0,index+1);
+    }
     const local=p=>rig.S.clone().add(vec(sign*p[0],p[1],p[2]));
     rig.pose(action,sign,local(sample.elbow),local(sample.hand),0);
     const suffix=sign>0?'_L':'_R';

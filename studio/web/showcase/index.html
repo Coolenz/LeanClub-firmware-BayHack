@@ -14,7 +14,7 @@
   <span id="device">未连接</span>
   <button id="usb">连接 USB</button>
   <button id="ble">连接蓝牙</button>
-  <button id="serial">选择串口</button>
+  <button id="serial">手选串口</button>
   <button id="disconnect" hidden>断开连接</button>
  </div>
 </header>
@@ -27,54 +27,75 @@
   <label>佩戴位置<select id="wrist"></select></label>
   <div class="instructions"><strong id="step">先连接你的手环</strong>
   <span id="hint">有线直连点「连接 USB」，也可以在 Chrome 或 Edge 中连接蓝牙。</span></div>
-  <button id="record" disabled>开始采集</button><button id="retry" hidden>重试保存</button>
+  <button id="record" disabled>开始录制</button><button id="retry" hidden>重试保存</button>
  </div>
  <div role="alert" id="error" hidden></div>
+ <section class="library">
+   <label for="history">训练记录</label>
+   <select id="history" aria-label="选择真实录制"></select>
+   <button id="openSet">查看这组</button><button id="refresh">刷新</button>
+   <button id="back" hidden>返回训练</button><small id="libraryCount"></small>
+ </section>
  <section class="dashboard">
   <article class="live">
    <div class="bar"><h2 id="source">本组采集</h2><span id="quality">等待手环</span></div>
    <div class="totals">
-    <div>实时计次<strong id="liveCount" aria-live="polite">—</strong></div>
-    <div>整组后处理<strong id="postCount">—</strong></div>
+    <div><span id="liveLabel">实时次数</span><strong id="liveCount" aria-live="polite">—</strong></div>
+    <div>结束复核<strong id="postCount">—</strong></div>
     <div>录制时长<strong id="clock">00:00</strong></div>
    </div>
    <p id="verdict" role="status">结束后自动复核同一组原始数据。</p>
    <div class="bar"><h3>三轴加速度 <small>g</small></h3><span class="legend"><i>X</i><i>Y</i><i>Z</i></span></div>
-   <canvas id="wave" aria-label="采集的三轴加速度波形"></canvas>
+   <canvas id="wave" aria-label="三轴加速度，回放时点击或拖动查看对应时刻"></canvas>
    <div class="bar"><span id="axisRead">尚未收到数据</span><span id="window"></span></div>
-   <div class="bar timing"><h3>实时检出时刻</h3><small>秒</small></div>
+   <div class="bar timing"><h3>实时计次时刻</h3><small>秒</small></div>
    <div id="events">—</div>
-   <div class="bar foot"><span id="stats">还没有录制</span><a id="download" hidden>下载原始 M2</a></div>
+   <div id="compare" hidden>
+     <canvas id="orient" aria-label="同一帧手环姿态和本机计算姿态"></canvas>
+     <div><h3>姿态对照 <span id="angle"></span></h3>
+     <p id="reading"></p><small id="ref"></small></div>
+   </div>
+   <div class="bar foot"><span id="stats">还没有录制</span>
+    <div class="links"><a id="download" hidden>原始数据</a><button id="export" hidden>导出结果</button></div>
+   </div>
   </article>
   <article class="results">
    <div class="bar"><h2 id="plotTitle">手环姿态</h2><span id="plotMode">等待实时数据</span></div>
    <div class="stage">
+    <div id="phase" hidden></div><span id="axisMode" hidden></span>
     <canvas id="trajectory" aria-label="实时姿态或本组单次三维轨迹"></canvas>
     <canvas id="avatar" hidden aria-label="手环位移驱动的人偶姿态估计"></canvas>
-    <div id="empty"><strong id="emptyTitle">这里将显示手环姿态</strong><p id="emptyHint">采集结束后，可逐次查看三维轨迹。</p></div>
+    <div id="empty"><strong id="emptyTitle">这里将显示手环姿态</strong><p id="emptyHint">录完一组后，可逐次查看三维轨迹。</p><div id="recent"></div></div>
+    <button id="switchLive" hidden>看手环姿态</button>
     <button id="expand" hidden>放大</button>
-    <button id="resetView" hidden>重置视角</button>
+    <button id="resetView" hidden>恢复视角</button>
    </div>
    <div id="playback" hidden>
-    <div class="bar"><button id="view">查看人偶</button><span id="fitNote"></span></div>
-    <div class="bar"><select id="rep" aria-label="选择单次"></select><button id="play">回放单次</button><button id="playAll">整组连播</button>
-    <input id="seek" type="range" min="0" value="0" aria-label="轨迹回放位置"><output id="elapsed"></output></div>
-    <div class="bar"><span id="reach"></span><span id="offset"></span><span id="tempo"></span></div>
+    <div class="bar"><div class="modes"><button id="view">查看人偶</button><button id="axes" hidden>看原始方向</button></div><span id="fitNote"></span></div>
+    <div class="bar scrub"><button id="rewind" title="回到这次动作开头" aria-label="回到这次动作开头">↺</button>
+     <input id="seek" type="range" min="0" value="0" aria-label="轨迹回放位置"><output id="elapsed"></output>
+    </div>
+    <div class="bar transport"><select id="rep" aria-label="选择单次"></select><button id="play">回放单次</button><button id="playAll">整组连播</button>
+     <select id="speed" aria-label="回放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option selected value="1">1×</option><option value="2">2×</option></select>
+     <label class="loop"><input id="loop" type="checkbox">循环</label>
+    </div>
+    <div class="bar distances"><span id="reach"></span><span id="offset"></span><span id="tempo"></span></div>
    </div>
-   <p id="method">训练前后各静止约 2 秒。录制期间请保持页面打开。</p>
+   <p id="method"></p>
    <p id="warning" hidden></p>
    <button id="reanalyze" hidden>重新分析本组</button>
   </article>
  </section>
- <section class="library">
-   <h2>已保存的组</h2>
-   <select id="history" aria-label="选择真实录制"></select>
-   <button id="openSet">查看这组</button><button id="refresh">刷新</button>
-   <button id="back" hidden>返回当前采集</button>
-   <small>仅列出支持轨迹分析的真实记录</small>
- </section>
+ <details id="details" hidden>
+   <summary>查看传感器数据和计算说明</summary>
+   <div class="detailBody"><div><h3>这组数据</h3><p id="packets"></p></div>
+    <div><h3>手环与本机的姿态</h3><p id="attitudeInfo"></p></div>
+    <div><h3>轨迹与人偶</h3><p id="algorithm"></p></div>
+   </div>
+ </details>
 </main>
 <script src="/motion.js"></script><script src="/wrist_live.js"></script>
 <script src="/wire.js"></script><script src="/wrist_moves.js"></script>
+<script src="/vendor/fusion-wasm.js"></script><script src="/solver.js"></script>
 <script type="module" src="app.js"></script>
 </html>
