@@ -15,6 +15,8 @@
 
 ## 佩戴结构与打印模型
 
+![编织手环外观三视图](04-mechanical/wristband-three-views.jpg)
+
 [查看装配图和 8 个分件 STL](04-mechanical/README.md) · 1.5 倍展示样件，黑白各一套。模型已放大，按 100% 打印。合体模型仅供核验。
 
 ![编织手环装配参考](04-mechanical/wristband-1.5x/仅装配核验_勿打印/预览参考图/02_合体装配参考.png)
